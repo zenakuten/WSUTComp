@@ -10,6 +10,11 @@ Based on [UTCompOmni 1.71](https://github.com/zenakuten/UTCompOmni), which was i
 
 Release Notes
 
+V34
+- Netcode
+  - Add "Push Grace" server setting (default on) to fix trade noregs for fully compensated weapons (cases where knockback hadn't reached your client yet)
+  - Add "Vehicle Snap" client setting under Misc tab which disables smoothing for vehicles, which reduces some delay in vehicle positions at the cost of unsmooth vehicle movement
+
 V33
 - Fix spectators seeing/hearing incorrect damage values while observing someone shoot a power node
 - Add greentext support (">" at beginning of a message)

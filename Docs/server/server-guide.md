@@ -68,6 +68,7 @@ The main gameplay page.
 | Teammates can't knock you around with weapons | `bNoTeamBoosting` | Check | Off | Disables weapon-based team boosting. |
 | Teammates can't knock you around in a vehicle | `bNoTeamBoostingVehicles` | Check | Off | Disables vehicle-based team boosting. |
 | Voting Max Players | `ServerMaxPlayers` | Text (0-32) | 32 | Max-players value used when a gametype vote is called (admin level 255). |
+| Remove leaving players instantly | `bInstantLeaveLogout` | Check | On | A player who leaves with Disconnect, Reconnect, Exit or Quit is removed as soon as the server hears they're leaving: the pawn dies as in a normal disconnect, "left the server" shows, and the scoreboard entry, slot and name are freed. Off: they stay up to 5 s while the engine waits for the connection to close. Applies from the next map. <!-- LEAVE-LOGOUT --> |
 
 **Client features & UI**
 
@@ -135,6 +136,7 @@ for the technical background.
 | Setting | Property | Type | Default | Notes |
 |---------|----------|------|---------|-------|
 | Enable Enhanced Netcode | `bEnableEnhancedNetcode` | Check | On | Master switch for NewNet hit detection. Rewinds other players to where the shooter saw them when checking hits. Players can still turn it off for themselves (UTComp menu, Miscellaneous). Changes apply from the next map. |
+| Keep Fire Start When Pushed | `bPushedFireStartGrace` | Check | On | A shot fired just as an enemy's hit pushes you still starts where you were on your screen, instead of from where the push already moved you on the server, so trades where both shots hit register for both players. Off: such shots fire from the pushed position and often miss. The server normally trusts the shooter's own start only within 35 uu sideways and 50 uu vertically of where it has them. This raises that limit only for about one round trip after a push, by how far the push and a dodge could have moved them (at most 160 uu more), and only for starts in sight of the server's eye position. Shock, super shock, lightning gun, classic sniper, rockets and flak. <!-- PUSH-GRACE --> |
 | Limit Link Beam Lag-Comp Traces | `bLimitLinkBeamTraces` | Check | Off | Between hits, the link beam reuses its last lag-compensated trace instead of re-tracing every server tick. Hits always get a fresh trace, so damage and healing are unchanged. |
 | Link Beam Lag-Comp Trace Interval | `LinkBeamTraceInterval` | Text (0-1) | 0.020 | Seconds a link beam trace is reused between hits. Higher saves more CPU; lower keeps link-ups and other players' view of the beam closer to every tick. |
 | Maximum NetSpeed for Clients | `MaxNetSpeed` | Text (0-100000000) | 100000000 | Highest netspeed (bytes/sec) clients may use. The server's `MaxClientRate` / `MaxInternetClientRate` still caps it. Admin level 255. |

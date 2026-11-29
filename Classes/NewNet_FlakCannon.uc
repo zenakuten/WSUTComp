@@ -175,6 +175,8 @@ simulated function bool AltReadyToFire(int Mode)
 
 function NewNet_ServerStartFire(byte Mode, byte ClientTimeStamp, float dt, ReplicatedRotator R, ReplicatedVector V)
 {
+    local float ClientLag; // PUSH-GRACE: uncapped PingDT, for IsReasonableFireStart
+
     if(M==None)
         foreach DynamicActors(class'MutUTComp', M)
 	        break;
@@ -189,14 +191,15 @@ function NewNet_ServerStartFire(byte Mode, byte ClientTimeStamp, float dt, Repli
 	}
 
 
+    ClientLag = M.ClientTimeStamp - M.GetStamp(ClientTimeStamp)-DT + 0.5*M.AverDT; // PUSH-GRACE
     if(NewNet_FlakFire(FireMode[Mode])!=None)
     {
-        NewNet_FlakFire(FireMode[Mode]).PingDT = FMin(M.ClientTimeStamp - M.GetStamp(ClientTimeStamp)-DT + 0.5*M.AverDT, MAX_PROJECTILE_FUDGE);
+        NewNet_FlakFire(FireMode[Mode]).PingDT = FMin(ClientLag, MAX_PROJECTILE_FUDGE);
         NewNet_FlakFire(FireMode[Mode]).bUseEnhancedNetCode = true;
     }
     else if(NewNet_FlakAltFire(FireMode[Mode])!=None)
     {
-        NewNet_FlakAltFire(FireMode[Mode]).PingDT = FMin(M.ClientTimeStamp - M.GetStamp(ClientTimeStamp)-DT + 0.5*M.AverDT, MAX_PROJECTILE_FUDGE_ALT);
+        NewNet_FlakAltFire(FireMode[Mode]).PingDT = FMin(ClientLag, MAX_PROJECTILE_FUDGE_ALT);
         NewNet_FlakAltFire(FireMode[Mode]).bUseEnhancedNetCode = true;
     }
 
@@ -210,7 +213,7 @@ function NewNet_ServerStartFire(byte Mode, byte ClientTimeStamp, float dt, Repli
         NewNet_FlakFire(FireMode[Mode]).SavedVec.Z = V.Z;
         NewNet_FlakFire(FireMode[Mode]).SavedRot.Yaw = R.Yaw;
         NewNet_FlakFire(FireMode[Mode]).SavedRot.Pitch = R.Pitch;
-        NewNet_FlakFire(FireMode[Mode]).bUseReplicatedInfo=M.IsReasonableFireStart(Pawn(Owner), NewNet_FlakFire(FireMode[Mode]).SavedVec);
+        NewNet_FlakFire(FireMode[Mode]).bUseReplicatedInfo=M.IsReasonableFireStart(Pawn(Owner), NewNet_FlakFire(FireMode[Mode]).SavedVec, ClientLag);
         NewNet_FlakFire(FireMode[Mode]).bUseReplicatedRot=true;
     }
     else if(NewNet_FlakAltFire(FireMode[Mode])!=None)
@@ -220,7 +223,7 @@ function NewNet_ServerStartFire(byte Mode, byte ClientTimeStamp, float dt, Repli
         NewNet_FlakAltFire(FireMode[Mode]).SavedVec.Z = V.Z;
         NewNet_FlakAltFire(FireMode[Mode]).SavedRot.Yaw = R.Yaw;
         NewNet_FlakAltFire(FireMode[Mode]).SavedRot.Pitch = R.Pitch;
-        NewNet_FlakAltFire(FireMode[Mode]).bUseReplicatedInfo=M.IsReasonableFireStart(Pawn(Owner), NewNet_FlakAltFire(FireMode[Mode]).SavedVec);
+        NewNet_FlakAltFire(FireMode[Mode]).bUseReplicatedInfo=M.IsReasonableFireStart(Pawn(Owner), NewNet_FlakAltFire(FireMode[Mode]).SavedVec, ClientLag);
         NewNet_FlakAltFire(FireMode[Mode]).bUseReplicatedRot=true;
     }
 

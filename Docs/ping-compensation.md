@@ -224,14 +224,30 @@ FireMode.AverDT             = M.AverDT;
 FireMode.bBelievesHit       = b;   FireMode.BelievedHitActor = A;
 FireMode.bFirstGo           = true;
 FireMode.SavedVec           = V;   FireMode.SavedRot = R;      // replicated aim
-FireMode.bUseReplicatedInfo = IsReasonable(SavedVec);          // sanity-check start
+FireMode.bUseReplicatedInfo = M.IsReasonableFireStart(Pawn(Owner), SavedVec, PingDT); // sanity-check start
 StartFire(Mode);   // proceed into the normal fire pipeline
 ```
 
-`IsReasonable` (`NewNet_ShockRifle.uc:243`) rejects a client-supplied muzzle
-position that is implausibly far from where the server thinks the pawn is (anti-
-cheat / desync guard); if unreasonable the server falls back to its own eye
-position.
+`MutUTComp.IsReasonableFireStart` rejects a client-supplied eye position that is
+implausibly far from where the server has the pawn when the RPC arrives (anti-cheat
+/ desync guard). The limit is 35 uu horizontally and ±50 uu vertically around base
+eye height. If the position is rejected, the shot fires from the server's own eye
+position, still along the client's aim. Only the targets are rewound, never the
+shooter.
+
+**Pushed shooters (`bPushedFireStartGrace`, default on).** A hit that reaches the
+server first pushes the victim (`Pawn.TakeDamage` → `AddVelocity`). Any non-zero push
+also puts a walking pawn in falling physics, which drops its dodges and most of its
+control. The victim's client only learns about it from the position correction,
+about one round trip later. A shot the victim fires in that time starts where its
+client was without the push, often more than 35 uu from the server's pushed pawn.
+`UTComp_xPawn.AddVelocity` records each push burst: when it started, when the latest
+push came, and the summed push speed. If the latest push is newer than
+`PingDT + AverDT + 0.05 s`, so the client can't have been corrected yet, the limit
+grows by `(time since the burst began) × (push speed + dodge speed)`, at most 160 uu.
+In that case the start must also be in sight of the server's eye position
+(`FastTrace`). The rocket and flak callers pass the uncapped `PingDT`. Their own
+`PingDT` is capped at the projectile fudge.
 
 ### 5.3 Server: the rewound trace (`NewNet_ShockBeamFire.DoTrace`)
 

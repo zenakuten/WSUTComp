@@ -121,6 +121,9 @@ var config bool bLimitLinkBeamTraces;
 var config float LinkBeamTraceInterval;
 var config bool bPlaceCopiesNearTracesOnly;
 var config bool bSinglePassTimeTravelTrace;
+// PUSH-GRACE: keep a NewNet shot's client fire start when a push its client hadn't seen
+// yet explains the gap, see IsReasonableFireStart
+var config bool bPushedFireStartGrace; // PUSH-GRACE
 var config byte VehicleUpdateMode;
 var config byte SpectatorUpdateRate;
 var config array<string> IgnoredHitSounds;
@@ -193,6 +196,12 @@ var FakeProjectileManager FPM;
 
 const AVERDT_SEND_PERIOD = 4.00;
 var float LastReplicatedAverDT;
+
+// PUSH-GRACE, see IsReasonableFireStart. The slack covers the server's correction
+// throttle (180/NetSpeed s), the tick before the correction is sent and a client frame.
+// The cap bounds how far from the server's eye a claimed fire start may be.
+const PUSH_GRACE_SLACK = 0.05; // PUSH-GRACE
+const PUSH_GRACE_MAX = 160.0;  // PUSH-GRACE
 
 // newnet 
 var class<weapon> WeaponClasses[13];
@@ -786,17 +795,41 @@ static function bool IsPredicted(actor A)
 
 // Whether a NewNet shot may start from the eye position V its client sent. The
 // client's eye is smoothed (steps, crouching, view bob) and the server's isn't, so
-// the height is judged against the range a smoothed eye can be in.
-final function bool IsReasonableFireStart(Pawn P, vector V)
+// the height is judged against the range a smoothed eye can be in. ClientLag is the
+// shot's uncapped rewind time (PingDT), about the shooter's round trip.
+final function bool IsReasonableFireStart(Pawn P, vector V, float ClientLag)
 {
     local vector D;
+    local UTComp_xPawn X;  // PUSH-GRACE
+    local float Extra;     // PUSH-GRACE
 
     if(P == None)
         return true;
 
     D = V - P.Location;
     D.Z -= P.BaseEyeHeight;
-    return D.X*D.X + D.Y*D.Y < 1250.0 && Abs(D.Z) < 50.0;
+    if(D.X*D.X + D.Y*D.Y < 1250.0 && Abs(D.Z) < 50.0)
+        return true;
+
+    // PUSH-GRACE: a hit that reached the server first pushed the shooter (and put a
+    // walking pawn in falling physics, which drops its dodges and most of its control).
+    // The client only learns of it from the position correction, about one round trip
+    // later, so a shot fired meanwhile starts where the client was without the push.
+    // Allow for the drift since the push began, if the client can't have been corrected
+    // yet and the start is in sight of the server's eye.
+    if(!bPushedFireStartGrace)                                                      // PUSH-GRACE
+        return false;                                                               // PUSH-GRACE
+    X = UTComp_xPawn(P);                                                            // PUSH-GRACE
+    if(X == None || Level.TimeSeconds - X.NewNetPushLast > ClientLag + AverDT + PUSH_GRACE_SLACK) // PUSH-GRACE
+        return false;                                                               // PUSH-GRACE
+    Extra = FMin((Level.TimeSeconds - X.NewNetPushStart)                            // PUSH-GRACE
+        * (X.NewNetPushSpeed + X.DodgeSpeedFactor * X.GroundSpeed), PUSH_GRACE_MAX); // PUSH-GRACE
+    if(Abs(D.Z) >= 50.0 + Extra)                                                    // PUSH-GRACE
+        return false;                                                               // PUSH-GRACE
+    Extra += 35.36;                                                                 // PUSH-GRACE
+    if(D.X*D.X + D.Y*D.Y >= Extra*Extra)                                            // PUSH-GRACE
+        return false;                                                               // PUSH-GRACE
+    return FastTrace(V, P.Location + P.BaseEyeHeight * vect(0,0,1));               // PUSH-GRACE
 }
 
 
@@ -1967,6 +2000,7 @@ static function FillPlayInfo (PlayInfo PlayInfo)
     PlayInfo.AddSetting("UTComp NewNet", "LinkBeamTraceInterval", "Link Beam Lag-Comp Trace Interval (0.020)", security, weight, "Text","0;0.0:1.0",,False,False);
     PlayInfo.AddSetting("UTComp NewNet", "bPlaceCopiesNearTracesOnly", "Only Place Lag-Comp Copies Near Traces", security, weight, "Check");
     PlayInfo.AddSetting("UTComp NewNet", "bSinglePassTimeTravelTrace", "Single-Pass Lag-Comp Traces", security, weight, "Check");
+    PlayInfo.AddSetting("UTComp NewNet", "bPushedFireStartGrace", "Push Grace", security, weight, "Check"); // PUSH-GRACE
     PlayInfo.AddSetting("UTComp NewNet", "VehicleUpdateMode", "Vehicle Update Rate", security, weight, "Select", "0;Off (stock);1;Move rate, stock while firing;2;Move rate");
     PlayInfo.AddSetting("UTComp NewNet", "SpectatorUpdateRate", "Spectator Update Rate", security, weight, "Select", "0;Off (stock);50;50 per second;20;20 per second;10;10 per second");
     PlayInfo.AddSetting("UTComp NewNet", "MinNetSpeed", "Minimum NetSpeed for Clients",255, weight, "Text","0;0:100000000",);
@@ -2058,6 +2092,7 @@ static event string GetDescriptionText(string PropName)
         case "LinkBeamTraceInterval": return "Seconds between lag-compensated link beam traces between hits. Higher saves more CPU; lower keeps linking and other players' view of the beam closer to every tick. (default 0.020)";
         case "bPlaceCopiesNearTracesOnly": return "Only moves rewound players into place (with collision on) when a lag-compensated trace passes close enough to hit them, instead of moving every player for every shot. Same hits; saves most of the per-shot engine work on busy servers. (default off)";
         case "bSinglePassTimeTravelTrace": return "Finds lag-compensated hits with one engine trace instead of two, saving a trace per shot and per projectile catch-up step. Same hits; hit locations on rewound players can differ only in the last decimal places. (default off)";
+        case "bPushedFireStartGrace": return "A shot fired just as an enemy's hit pushes you still starts where you were on your screen, instead of from where the push already moved you on the server, so trades where both shots hit register for both players. Off: such shots fire from the pushed position and often miss. Applies to shock, super shock, lightning gun, classic sniper, rockets and flak. (default on)"; // PUSH-GRACE
         case "VehicleUpdateMode": return "How often players in vehicles send their controls and aim to the server. Off is stock: drivers send every frame (about 20 KB/s at 460 fps) and passengers every second frame (about 14 KB/s). The move rate modes send at the NetMoveDelta rate, about 4-5 KB/s, and immediately whenever a fire button changes, or for drivers throttle, steering, jump or crouch, and for passengers crouch. 'Stock while firing' keeps the stock rate while a fire button is held, so held fire aims exactly as with Off. 'Move rate' keeps the lower rate while firing too, so shots fired while turning use aim up to one NetMoveDelta older. (default off)";
         case "SpectatorUpdateRate": return "How often spectators send their camera to the server while it is still: watching, following a player, or waiting for the match. Stock sends every second frame, about 13 KB/s at 460 fps; 50, 20 and 10 per second are about 3, 1.5 and 1 KB/s. Stock already keeps only the newest of these moves, so the only effect is that the server gets the spectator's view a little later, which it only uses to pick what is in view when spectating from behind. A spectator flying the camera keeps the stock rate. (default off)";
         
@@ -2340,6 +2375,8 @@ defaultproperties
      LinkBeamTraceInterval=0.020
      bPlaceCopiesNearTracesOnly=false
      bSinglePassTimeTravelTrace=false
+     // PUSH-GRACE
+     bPushedFireStartGrace=true
      VehicleUpdateMode=0
      SpectatorUpdateRate=0
      bSpectatorVoiceChat=False

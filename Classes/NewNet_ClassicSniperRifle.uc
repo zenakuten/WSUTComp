@@ -161,7 +161,7 @@ function NewNet_ServerStartFire(byte Mode, byte ClientTimeStamp, float dt, Repli
     F.SavedRot.Yaw = R.Yaw;
     F.SavedRot.Pitch = R.Pitch;
     F.SavedRot.Roll = 0;
-    F.bUseReplicatedInfo = M.IsReasonableFireStart(Pawn(Owner), F.SavedVec);
+    F.bUseReplicatedInfo = M.IsReasonableFireStart(Pawn(Owner), F.SavedVec, F.PingDT);
     F.bUseReplicatedRot = true;
 
     if ( (F.NextFireTime <= Level.TimeSeconds + F.PreFireTime) && StartFire(Mode) )

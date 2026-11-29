@@ -227,7 +227,7 @@ function NewNet_ServerStartFire(byte Mode, byte ClientTimeStamp, float DT, Repli
     NewNet_SniperFire(FireMode[Mode]).SavedVec.Z = V.Z;
     NewNet_SniperFire(FireMode[Mode]).SavedRot.Yaw = R.Yaw;
     NewNet_SniperFire(FireMode[Mode]).SavedRot.Pitch = R.Pitch;
-    NewNet_SniperFire(FireMode[Mode]).bUseReplicatedInfo=M.IsReasonableFireStart(Pawn(Owner), NewNet_SniperFire(FireMode[Mode]).SavedVec);
+    NewNet_SniperFire(FireMode[Mode]).bUseReplicatedInfo=M.IsReasonableFireStart(Pawn(Owner), NewNet_SniperFire(FireMode[Mode]).SavedVec, NewNet_SniperFire(FireMode[Mode]).PingDT);
     NewNet_SniperFire(FireMode[Mode]).bUseReplicatedRot=true;
 
     if ( (FireMode[Mode].NextFireTime <= Level.TimeSeconds + FireMode[Mode].PreFireTime)

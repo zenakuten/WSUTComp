@@ -187,6 +187,8 @@ simulated function bool AltReadyToFire(int Mode)
 
 function NewNet_ServerStartFire(byte Mode, byte ClientTimeStamp, float dt, ReplicatedRotator R, ReplicatedVector V)
 {
+    local float ClientLag; // PUSH-GRACE: uncapped PingDT, for IsReasonableFireStart
+
     if(M==None)
         foreach DynamicActors(class'MutUTComp', M)
 	        break;
@@ -200,7 +202,8 @@ function NewNet_ServerStartFire(byte Mode, byte ClientTimeStamp, float dt, Repli
 		return;
 	}
 
-    PingDT = FMin(M.ClientTimeStamp - M.GetStamp(ClientTimeStamp)-DT + 0.5*M.AverDT, MAX_PROJECTILE_FUDGE);
+    ClientLag = M.ClientTimeStamp - M.GetStamp(ClientTimeStamp)-DT + 0.5*M.AverDT; // PUSH-GRACE
+    PingDT = FMin(ClientLag, MAX_PROJECTILE_FUDGE);
     bUseEnhancedNetCode=true;
     if(NewNet_RocketFire(FireMode[Mode])!=None)
     {
@@ -223,7 +226,7 @@ function NewNet_ServerStartFire(byte Mode, byte ClientTimeStamp, float dt, Repli
         NewNet_RocketFire(FireMode[Mode]).SavedVec.Z = V.Z;
         NewNet_RocketFire(FireMode[Mode]).SavedRot.Yaw = R.Yaw;
         NewNet_RocketFire(FireMode[Mode]).SavedRot.Pitch = R.Pitch;
-        NewNet_RocketFire(FireMode[Mode]).bUseReplicatedInfo=M.IsReasonableFireStart(Pawn(Owner), NewNet_RocketFire(FireMode[Mode]).SavedVec);
+        NewNet_RocketFire(FireMode[Mode]).bUseReplicatedInfo=M.IsReasonableFireStart(Pawn(Owner), NewNet_RocketFire(FireMode[Mode]).SavedVec, ClientLag);
         NewNet_RocketFire(FireMode[Mode]).bUseReplicatedRot=true;
     }
 

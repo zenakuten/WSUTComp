@@ -85,6 +85,13 @@ var vector   TPCamWorldOffset; // Applied in world space after vehicle transform
 var float DesiredTPCamDistance, LastCameraCalcTime, CameraSpeed; //for smoothly interpolating TPCamDistance to new value
 var Range    TPCamDistRange;
 
+// PUSH-GRACE: the pushes (velocity changes from hits) this pawn got lately, recorded by
+// AddVelocity and read by MutUTComp.IsReasonableFireStart. Pushes less than
+// PUSH_BURST_GAP apart count as one burst: when it started, when the latest push came
+// and the sum of their sizes (uu/s). Server only in practice: only it applies damage.
+var float NewNetPushStart, NewNetPushLast, NewNetPushSpeed; // PUSH-GRACE
+const PUSH_BURST_GAP = 0.5;                                  // PUSH-GRACE
+
 replication
 {
   reliable if (Role==ROLE_Authority)
@@ -1419,6 +1426,32 @@ simulated function TakeDamage( int Damage, Pawn InstigatedBy, Vector Hitlocation
         BS_xPlayer(Controller).ClientHeadshotted();
     }
     super.TakeDamage(Damage, InstigatedBy, Hitlocation, Momentum, damageType);
+}
+
+// PUSH-GRACE: notes each push before applying it. The owning client only learns of a
+// push from the server's position correction, about one round trip later, so a shot it
+// fires meanwhile starts where it was before the push (see MutUTComp.IsReasonableFireStart).
+// The rest is the stock body (Pawn.AddVelocity, the only other definition), inlined so
+// the note costs no script call.
+function AddVelocity( vector NewVelocity)
+{
+    if ( bIgnoreForces || (NewVelocity == vect(0,0,0)) )
+        return;
+    if ( Level.TimeSeconds - NewNetPushLast > PUSH_BURST_GAP ) // PUSH-GRACE
+    {                                                          // PUSH-GRACE
+        NewNetPushStart = Level.TimeSeconds;                   // PUSH-GRACE
+        NewNetPushSpeed = 0;                                   // PUSH-GRACE
+    }                                                          // PUSH-GRACE
+    NewNetPushSpeed += VSize(NewVelocity);                     // PUSH-GRACE
+    NewNetPushLast = Level.TimeSeconds;                        // PUSH-GRACE
+    if ( (Physics == PHYS_Falling) && (AIController(Controller) != None) )
+        ImpactVelocity += NewVelocity;
+    if ( (Physics == PHYS_Walking)
+        || (((Physics == PHYS_Ladder) || (Physics == PHYS_Spider)) && (NewVelocity.Z > Default.JumpZ)) )
+        SetPhysics(PHYS_Falling);
+    if ( (Velocity.Z > 380) && (NewVelocity.Z > 0) )
+        NewVelocity.Z *= 0.5;
+    Velocity += NewVelocity;
 }
 
 // override to fix None access
