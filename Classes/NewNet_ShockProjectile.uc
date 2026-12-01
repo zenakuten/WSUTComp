@@ -13,8 +13,14 @@ var float ping;
 var FakeProjectileManager FPM;
 var float FakeSearchEndTime; // owned: give up looking for a matching fake after this
 
+// COMBO-HIDE: client, hidden because our own beam hit it here (see ClientComboHide)
+var bool bComboHidden;
+var ELightType ComboSavedLightType;
+var Sound ComboSavedAmbientSound;
+
 const INTERP_TIME = 0.70;
 const PLACEBO_FIX = 0.025;
+const COMBO_HIDE_SLACK = 0.1; // COMBO-HIDE: seconds allowed beyond 2x the round trip
 
 replication
 {
@@ -143,6 +149,59 @@ simulated function FakeInterp(float dt)
         bInterpFake=False;
         //Turn off checking for fakes
     }
+}
+
+// COMBO-HIDE: our client-side beam (NewNet_ShockBeamFire.DoClientTrace) hit this ball,
+// our own, so the server combos it about one round trip from now. Hide it until then
+// instead of letting it fly on. Collision stays, so traces still stop here. If the
+// server's destroy never comes, Timer shows the ball again.
+simulated function ClientComboHide()
+{
+    if(bComboHidden)
+        return;
+    bComboHidden = true;
+    bHidden = true;
+    ComboSavedLightType = LightType;
+    LightType = LT_None; // hidden actors still light
+    ComboSavedAmbientSound = AmbientSound;
+    AmbientSound = None;
+    if(ShockBallEffect != None)
+    {
+        ShockBallEffect.Destroy();
+        ShockBallEffect = None;
+    }
+    SetTimer(2.0*class'NewNet_PRI'.default.PredictedPing + COMBO_HIDE_SLACK, false);
+}
+
+// Server: ShockProjectile.Timer, inlined (grow the collision after 0.4 s).
+// COMBO-HIDE client: the server never comboed this ball, so show it again.
+simulated function Timer()
+{
+    if(Role == ROLE_Authority)
+        SetCollisionSize(20, 20);
+    else if(bComboHidden)
+    {
+        bComboHidden = false;
+        bHidden = false;
+        LightType = ComboSavedLightType;
+        AmbientSound = ComboSavedAmbientSound;
+        // as in TeamColorShockProjectile.PostBeginPlay
+        ShockBallEffect = Spawn(class'TeamColorShockBall', self);
+        if(ShockBallEffect != None)
+            ShockBallEffect.SetBase(self);
+    }
+}
+
+// COMBO-HIDE: a hidden ball that hits something here before the combo arrives
+// goes without the small explosion
+simulated function Explode(vector HitLocation, vector HitNormal)
+{
+    if(bComboHidden)
+    {
+        Destroy();
+        return;
+    }
+    super.Explode(HitLocation, HitNormal);
 }
 
 

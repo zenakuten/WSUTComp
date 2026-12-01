@@ -14,6 +14,7 @@ V34
 - Netcode
   - Add "Push Grace" server setting (default on) to fix trade noregs for fully compensated weapons (cases where knockback hadn't reached your client yet)
   - Add "Vehicle Snap" client setting under Misc tab which disables smoothing for vehicles, which reduces some delay in vehicle positions at the cost of unsmooth vehicle movement
+  - Immediately hide the shock ball on the client after completing a combo (on higher ping, the shock ball continued to fly even after the combo completed)
 - Optimizations
   - Trim script calls in BS_xPlayer.ServerMove
 - General

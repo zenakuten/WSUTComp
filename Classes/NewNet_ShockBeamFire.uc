@@ -312,6 +312,10 @@ simulated function DoClientTrace(Vector Start, Rotator Dir)
             }
             else if ( !Other.bWorldGeometry )
             {
+                // COMBO-HIDE: our own ball, hidden until the server's combo removes it
+                if(Other.Instigator == Instigator && NewNet_ShockProjectile(Other) != None)
+                    NewNet_ShockProjectile(Other).ClientComboHide();
+
 				// Update hit effect except for pawns (blood) other than vehicles.
                	if (WeaponAttachment(Weapon.ThirdPersonActor) != None && (Other.IsA('Vehicle') || (!Other.IsA('Pawn') && !Other.IsA('HitScanBlockingVolume'))))
 					WeaponAttachment(Weapon.ThirdPersonActor).UpdateHit(Other, HitLocation, HitNormal);
