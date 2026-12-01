@@ -155,10 +155,15 @@ simulated function FakeInterp(float dt)
 // our own, so the server combos it about one round trip from now. Hide it until then
 // instead of letting it fly on. Collision stays, so traces still stop here. If the
 // server's destroy never comes, Timer shows the ball again.
-simulated function ClientComboHide()
+// COMBO-BLAST: with Settings.bInstantComboBlast and bMayBlast (the shot is being sent with
+// its flag), also show the blast and play its sound now. Returns true then, so the fire
+// RPC tells the server not to send us its own.
+simulated function bool ClientComboHide(bool bMayBlast)
 {
+    local TeamColorShockCombo Combo;
+
     if(bComboHidden)
-        return;
+        return false;
     bComboHidden = true;
     bHidden = true;
     ComboSavedLightType = LightType;
@@ -171,6 +176,17 @@ simulated function ClientComboHide()
         ShockBallEffect = None;
     }
     SetTimer(2.0*class'NewNet_PRI'.default.PredictedPing + COMBO_HIDE_SLACK, false);
+
+    // COMBO-BLAST: as UTComp_ShockProjectile.SuperExplosion does on the server
+    if(!bMayBlast || Settings == None || !Settings.bInstantComboBlast)
+        return false;
+    Combo = Spawn(class'TeamColorShockCombo');
+    if(Combo == None)
+        return false;
+    Combo.TeamNum = TeamNum;
+    // On a client this plays locally only. Unlike PlaySound it also goes into a client demo.
+    Combo.PlayOwnedSound(ComboSound, SLOT_None, 1.0,, 800,, true);
+    return true;
 }
 
 // Server: ShockProjectile.Timer, inlined (grow the collision after 0.4 s).

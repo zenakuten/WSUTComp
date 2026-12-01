@@ -8,6 +8,10 @@ var float PingDT;
 var bool bUseEnhancedNetCode;
 var bool bSkipNextEffect;
 
+// QUEUED-SHOT: client, StartFire queued this shot behind the other mode's refire, so
+// PlayFiring sends it when it fires (see NewNet_FlakCannon.NewNet_ClientStartFire)
+var bool bQueuedShot;
+
 var bool bUseReplicatedInfo; // fire from the eye position the client sent (savedVec)
 var bool bUseReplicatedRot;  // fire along the aim the client sent (savedRot)
 var rotator savedRot;
@@ -31,15 +35,23 @@ function PlayFiring()
 
    if(Level.NetMode != NM_Client || !BS_xPlayer(Level.GetLocalPlayerController()).UseNewNet())
        return;
-   if(!bSkipNextEffect)
-       CheckFireEffect();
-   else
+   if(bSkipNextEffect)
    {
       bSkipNextEffect=false;
       // Stops this mode, so the next shell starts over and sends its own aim and stamp.
       // Stopping mode 0 from alt-fire left alt running, and only its first shell did.
       Weapon.ClientStopFire(ThisModeNum);
    }
+   else if(bQueuedShot)
+   {
+      // QUEUED-SHOT: fires now, so send it now, then stop as an unqueued shot does
+      bQueuedShot=false;
+      NewNet_FlakCannon(Weapon).NewNet_SendStartFire(ThisModeNum);
+      bSkipNextEffect=false; // DoInstantFireEffect set it for a PlayFiring that already happened
+      Weapon.ClientStopFire(ThisModeNum);
+   }
+   else
+       CheckFireEffect();
 }
 
 function CheckFireEffect()

@@ -108,6 +108,10 @@ var config int MouseDPI; // mouse DPI, used only for the Misc menu cm/360 displa
 // 0 off (stock), 1 yours, 2 others, 3 all. See UTComp_VehicleSnap.
 var config byte VehicleSnapMode;
 
+// COMBO-BLAST: with enhanced netcode, show the shock combo blast (and its sound) as soon
+// as your beam hits your own ball, instead of one round trip later from the server
+var config bool bInstantComboBlast;
+
 var UTComp_Settings instance;
 
 function Save()
@@ -199,6 +203,7 @@ defaultproperties
 	bDebug=false
     MouseDPI=800
     VehicleSnapMode=0
+    bInstantComboBlast=true
 
     instance=none
 }

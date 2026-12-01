@@ -16,6 +16,7 @@ var automated wsCheckBox ch_MatchHudColor;
 var automated wsCheckBox ch_UseEyeHeightAlgo;
 var automated wsCheckBox ch_UseNewNet;
 var automated wsCheckBox ch_ViewSmoothing;
+var automated wsCheckBox ch_InstantComboBlast; // COMBO-BLAST
 
 var automated wsEditBox eb_DPI;
 var automated GUILabel l_Cm360;
@@ -46,6 +47,7 @@ function InitComponent(GUIController MyController, GUIComponent MyOwner)
     ch_UseEyeHeightAlgo.Checked(Settings.bUseNewEyeHeightAlgorithm);
     ch_UseNewNet.Checked(Settings.bEnableEnhancedNetCode);
     ch_ViewSmoothing.Checked(Settings.bViewSmoothing);
+    ch_InstantComboBlast.Checked(Settings.bInstantComboBlast); // COMBO-BLAST
 
     // Index = Settings.VehicleSnapMode (bit 1 yours, bit 2 others)
     co_VehicleSnap.AddItem("Off");
@@ -67,6 +69,7 @@ function InitComponent(GUIController MyController, GUIComponent MyOwner)
     if(RepInfo != None && !RepInfo.bEnableEnhancedNetCode)
     {
         ch_UseNewNet.bVisible=false;
+        ch_InstantComboBlast.bVisible=false; // COMBO-BLAST: needs enhanced netcode
         l_NewNet.Caption="Net Code (server disabled)";
     }
 }
@@ -101,6 +104,8 @@ function InternalOnChange( GUIComponent C )
         case co_VehicleSnap:  Settings.VehicleSnapMode=co_VehicleSnap.GetIndex();
                             BS_xPlayer(PlayerOwner()).SetVehicleSnapMode(Settings.VehicleSnapMode); break;
         case ch_ViewSmoothing:  Settings.bViewSmoothing=ch_ViewSmoothing.IsChecked();
+            break;
+        case ch_InstantComboBlast:  Settings.bInstantComboBlast=ch_InstantComboBlast.IsChecked(); // COMBO-BLAST
             break;
         case eb_DPI:  Settings.MouseDPI=int(eb_DPI.GetText());
             UpdateCm360();
@@ -405,6 +410,19 @@ defaultproperties
     End Object
     co_VehicleSnap=wsComboBox'UTComp_Menu_Miscellaneous.VehicleSnapCombo'
 
+    // COMBO-BLAST
+    Begin Object Class=wsCheckBox Name=InstantComboBlastCheck
+        Caption="Instant shock combo blast"
+        Hint="Show the blast and play its sound as soon as your beam hits your own shock ball, instead of one ping later when the server's combo arrives. If the server misses the combo, you will have seen a blast that didn't happen and the ball reappears."
+        OnCreateComponent=InstantComboBlastCheck.InternalOnCreateComponent
+        WinWidth=0.250000
+        WinHeight=0.030000
+        WinLeft=0.500000
+        WinTop=0.650000
+        OnChange=UTComp_Menu_Miscellaneous.InternalOnChange
+    End Object
+    ch_InstantComboBlast=wsCheckBox'UTComp_Menu_Miscellaneous.InstantComboBlastCheck'
+
     Begin Object Class=wsEditBox Name=DPIEditBox
         Caption="DPI for cm/360"
         Hint="Your mouse DPI - used only to display cm/360 below"
@@ -413,7 +431,7 @@ defaultproperties
         WinWidth=0.250000
         WinHeight=0.030000
         WinLeft=0.500000
-        WinTop=0.650000
+        WinTop=0.690000
         OnChange=UTComp_Menu_Miscellaneous.InternalOnChange
     End Object
     eb_DPI=wsEditBox'UTComp_Menu_Miscellaneous.DPIEditBox'
@@ -424,7 +442,7 @@ defaultproperties
         WinWidth=0.480000
         WinHeight=0.030000
         WinLeft=0.500000
-        WinTop=0.690000
+        WinTop=0.730000
     End Object
     l_Cm360=GUILabel'UTComp_Menu_Miscellaneous.Cm360Label'
 }

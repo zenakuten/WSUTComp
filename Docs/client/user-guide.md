@@ -361,6 +361,18 @@ A grab bag of scoreboard, gameplay, and netcode options.
   at high ping the choppiness can be more noticeable. This is client-side only and changes nothing
   for other players. Default **Off**.
 
+<!-- COMBO-BLAST -->
+- **Instant shock combo blast** - with Enhanced Netcode, when your beam hits your own
+  shock ball you see the combo blast and hear it right away. Without it they come one
+  round trip later, when the server's combo arrives. Either way, your ball disappears
+  the moment your beam hits it.
+  - If the server misses the combo (rare), you will have seen a blast that didn't
+    happen, and the ball reappears.
+  - Other players see and hear the combo exactly as before.
+  - It only covers your own balls: combos on a teammate's ball still come from the
+    server.
+  - It is hidden when the server has Enhanced Netcode disabled. Default **On**.
+
 - **DPI for cm/360** - enter your mouse DPI here (this is the one value the game does not
   already know). The **cm/360** line below shows how far you have to physically move
   the mouse to turn a full 360 degrees, computed from your DPI, sensitivity, FOV, and

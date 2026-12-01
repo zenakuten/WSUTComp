@@ -23,6 +23,10 @@ var MutUTComp MNN;
 var bool bSkipNextEffect;
 var int SpawnIdx;
 
+// QUEUED-SHOT: client, StartFire queued this shot behind the other mode's refire, so
+// PlayFiring sends it when it fires (see NewNet_FlakCannon.NewNet_ClientStartFire)
+var bool bQueuedShot;
+
 const PROJ_TIMESTEP = 0.0251;
 const MAX_PROJECTILE_FUDGE = 0.075;
 const SLACK = 0.035;
@@ -34,13 +38,21 @@ function PlayFiring()
 
    if(Level.NetMode != NM_Client || !BS_xPlayer(Level.GetLocalPlayerController()).UseNewNet())
        return;
-   if(!bSkipNextEffect)
-       CheckFireEffect();
-   else
+   if(bSkipNextEffect)
    {
       bSkipNextEffect=false;
       Weapon.ClientStopFire(0);
    }
+   else if(bQueuedShot)
+   {
+      // QUEUED-SHOT: fires now, so send it now, then stop as an unqueued shot does
+      bQueuedShot=false;
+      NewNet_FlakCannon(Weapon).NewNet_SendStartFire(ThisModeNum);
+      bSkipNextEffect=false; // DoInstantFireEffect set it for a PlayFiring that already happened
+      Weapon.ClientStopFire(ThisModeNum);
+   }
+   else
+       CheckFireEffect();
 }
 
 function CheckFireEffect()

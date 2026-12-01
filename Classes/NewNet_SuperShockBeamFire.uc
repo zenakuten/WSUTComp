@@ -14,21 +14,33 @@ var vector BelievedHitLocation;
 var float averdt;
 var bool bFirstGo;
 
+// QUEUED-SHOT: client, StartFire queued this shot behind the other mode's refire, so
+// PlayFiring sends it when it fires (see NewNet_SuperShockRifle.NewNet_ClientStartFire)
+var bool bQueuedShot;
+
 function PlayFiring()
 {
    super.PlayFiring();
 
    if(Level.NetMode != NM_Client || !BS_xPlayer(Level.GetLocalPlayerController()).UseNewNet())
        return;
-   if(!bSkipNextEffect)
-       CheckFireEffect();
-   else
+   if(bSkipNextEffect)
    {
       bSkipNextEffect=false;
       // Stops this mode, so the next shot starts over and sends its own aim and stamp.
       // Stopping mode 0 from alt-fire left alt running, and only its first shot did.
       Weapon.ClientStopFire(ThisModeNum);
    }
+   else if(bQueuedShot)
+   {
+      // QUEUED-SHOT: fires now, so send it now, then stop as an unqueued shot does
+      bQueuedShot=false;
+      NewNet_SuperShockRifle(Weapon).NewNet_SendStartFire(ThisModeNum);
+      bSkipNextEffect=false; // DoInstantFireEffect set it for a PlayFiring that already happened
+      Weapon.ClientStopFire(ThisModeNum);
+   }
+   else
+       CheckFireEffect();
 }
 
 function CheckFireEffect()

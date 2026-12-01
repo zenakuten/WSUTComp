@@ -12,14 +12,18 @@ Release Notes
 
 V34
 - Netcode
-  - Add "Push Grace" server setting (default on) to fix trade noregs for fully compensated weapons (cases where knockback hadn't reached your client yet)
+  - Add handling for unregistered shots caused by knockback not yet reaching your client
+    - Add "Push Grace" server setting (default on) when firing fully-compensated weapons (anything except Assault Rifle, Bio, Link, Minigun)
   - Add "Vehicle Snap" client setting under Misc tab which disables smoothing for vehicles, which reduces some delay in vehicle positions at the cost of unsmooth vehicle movement
-  - Immediately hide the shock ball on the client after completing a combo (on higher ping, the shock ball continued to fly even after the combo completed)
+  - The Shock combo is now entirely client-side as a setting in the UTComp menu (default on)
+  - Immediately hide your own shock ball after completing a combo if you disable client combo above (the shock ball continued to fly even after the combo completed and got worse with higher ping)
 - Optimizations
   - Trim script calls in BS_xPlayer.ServerMove
 - General
   - Remove shield overlay color on a spawned player once they fire in brightskin mode 3
   - Fixed self-knockback failing to work after a teammate did splash damage next to your vehicle with teammate boosting disabled
+  - Fix brightskin appearance for spectators
+  - Fix Shock, Flak, and SSR aiming from the server instead of your client when you held down fire after firing using the other fire mode (e.g. when clicking Shock alt, then holding primary before the refire time)
 
 V33
 - Fix spectators seeing/hearing incorrect damage values while observing someone shoot a power node
