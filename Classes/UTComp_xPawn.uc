@@ -541,10 +541,11 @@ simulated function Tick(float DeltaTime)
             if(uPRI.CoachTeam!=GetTeamNum())
                  bNoTeamBeacon=True;
     }
-    if((bEffectsCleared && !OverlayActive) || Skins.Length==0 || !Skins[0].IsA('Combiner') || !Combiner(skins[0]).Material2.IsA('ConstantColor'))
+    // Only on this pawn's own UTComp skin (its pooled SkinColor in a Combiner): a Combiner
+    // with a ConstantColor could also be a package material that other pawns share.
+    if((bEffectsCleared && !OverlayActive) || SkinColor == None || Skins.Length==0 || Combiner(Skins[0]) == None || Combiner(Skins[0]).Material2 != SkinColor)
         return;
-    else
-        MakeOverlay();
+    MakeOverlay();
 
 }
 
@@ -558,6 +559,7 @@ simulated function bool ShouldUpdateSkin()
     local bool shouldUpdate;
     local bool GameEnded;
     local bool spawnProtectionChanged;
+    local int ViewerTeam;
 
     // Throttle first: same result, and it skips the two IsInState calls on most frames.
     if((Level.TimeSeconds - lastSkinUpdateTime) < 0.166)
@@ -575,7 +577,16 @@ simulated function bool ShouldUpdateSkin()
         GameEnded=true;
 
     shouldUpdate = (GetTeamNum() != OldPawnTeam);
-    shouldUpdate = shouldUpdate || (LocalPC != None && LocalPC.GetTeamNum() != OldLocalPCTeam);
+    // GetViewerTeam inlined (this runs ~6 times a second per pawn): a spectator's colours
+    // follow the team of the player they watch.
+    if(LocalPC != None)
+    {
+        if(LocalPC.PlayerReplicationInfo != None && LocalPC.PlayerReplicationInfo.bOnlySpectator && Pawn(LocalPC.ViewTarget) != None)
+            ViewerTeam = Pawn(LocalPC.ViewTarget).GetTeamNum();
+        else
+            ViewerTeam = LocalPC.GetTeamNum();
+        shouldUpdate = shouldUpdate || ViewerTeam != OldLocalPCTeam;
+    }
     spawnProtectionChanged = IsSpawnProtectionEnabled() != OldInSpawnProtection;
     shouldUpdate = (shouldUpdate || spawnProtectionChanged) && !GameEnded;
     OldInSpawnProtection = IsSpawnProtectionEnabled();
@@ -584,41 +595,43 @@ simulated function bool ShouldUpdateSkin()
 }
 
 /* -- manages the hit effects for skins
-   really big hack necessitated by dx9 renderer -- */
+   really big hack necessitated by dx9 renderer --
+   Tick only calls this while Skins[0] shows SkinColor, so it is changed directly. */
 simulated function MakeOverlay()
 {
     if(!overlayActive)
     {
-         if(ConstantColor(Combiner(Skins[0]).Material2).Color!=SavedColor)
+         if(SkinColor.Color!=SavedColor)
          {
-             ConstantColor(Combiner(Skins[0]).Material2).Color=SavedColor;
+             SkinColor.Color=SavedColor;
              OverlayMaterial=None;
-             bEffectsCleared=True;
-             return;
          }
+         // Nothing to show or undo: Tick stops calling this until the next flash.
+         bEffectsCleared=True;
+         return;
     }
     if(bShieldActive)
     {
-        if(ConstantColor(Combiner(Skins[0]).Material2).Color!=ShieldColor)
+        if(SkinColor.Color!=ShieldColor)
         {
-            ConstantColor(Combiner(Skins[0]).Material2).Color=ShieldColor;
+            SkinColor.Color=ShieldColor;
             bEffectsCleared=False;
         }
         return;
     }
-    if(bLinkActive && ConstantColor(Combiner(Skins[0]).Material2).Color!=LinkColor)
+    if(bLinkActive && SkinColor.Color!=LinkColor)
     {
-        ConstantColor(Combiner(Skins[0]).Material2).Color=LinkColor;
+        SkinColor.Color=LinkColor;
         bEffectsCleared=False;
     }
-    else if(bShockActive && ConstantColor(Combiner(Skins[0]).Material2).Color!=ShockColor)
+    else if(bShockActive && SkinColor.Color!=ShockColor)
     {
-        ConstantColor(Combiner(Skins[0]).Material2).Color=ShockColor;
+        SkinColor.Color=ShockColor;
         bEffectsCleared=False;
     }
     else if(bLGActive)
     {
-        ConstantColor(Combiner(Skins[0]).Material2).Color=LGColor;
+        SkinColor.Color=LGColor;
         bEffectsCleared=False;
     }
 }
@@ -670,6 +683,19 @@ simulated function SetOverlayMaterial( Material mat, float time, bool bOverride 
                     SetTimer(time*0.60, false);
             }
         }
+        // Stock clears the overlay outright when it must stop showing, notably
+        // xPawn.DeactivateSpawnProtection when a spawn-protected player fires: end the skin
+        // flash with it, or MakeOverlay keeps painting the spawn-in ShieldColor over the new
+        // skin colour until the timer. Inlined because Timer isn't simulated; the pending
+        // timer is left alone (SetTimer here would cancel the Dying state's corpse Timer).
+        else if(mat==None && bOverride && overlayActive)
+        {
+            bShieldActive=False;
+            bLinkActive=False;
+            bShockActive=False;
+            bLGActive=False;
+            overlayActive=False;
+        }
     }
     if ( Level.bDropDetail || Level.DetailMode == DM_Low)
 		time *= 0.75;
@@ -706,6 +732,9 @@ simulated function Setup(xUtil.PlayerRecord rec, optional bool bLoadNow)
 	ResetPhysicsBasedAnim();
 	if(Level.NetMode==NM_DedicatedServer)
 	    return;
+    // Species.Setup has just put this record's skins on: colour those, not the ones saved
+    // from an earlier Setup (xPawn.NotifyTeamChanged runs Setup again, maybe for a new model).
+    bSkinsSaved=False;
     ColorSkins();
 }
 
@@ -770,11 +799,25 @@ simulated function ColorSkins()
     if(Level.NetMode==NM_DedicatedServer)
         return;
 
+    // While invisible, TickFX has swapped the first slots (up to 4) for InvisMaterial and
+    // keeps the real ones in RealSkins until it swaps them back: recolour those, or the
+    // brightskin shows on an invisible player (and stale skins come back after).
     for(i=0; i<Skins.Length; i++)
     {
-       if(!bSkinsSaved)
-           SavedSkins[i]=Skins[i];
-       Skins[i]=ChangeColorOfSkin(SavedSkins[i], i);
+        if(!bSkinsSaved)
+        {
+            if(bOldInvis && i < 4 && Skins[i] == InvisMaterial)
+                SavedSkins[i]=RealSkins[i];
+            else
+                SavedSkins[i]=Skins[i];
+        }
+        if(bOldInvis && i < 4)
+        {
+            RealSkins[i]=ChangeColorOfSkin(SavedSkins[i], i);
+            Skins[i]=InvisMaterial;
+        }
+        else
+            Skins[i]=ChangeColorOfSkin(SavedSkins[i], i);
     }
     bSkinsSaved=True;
 
@@ -782,7 +825,22 @@ simulated function ColorSkins()
     if(LocalPC==None)
        LocalPC=Level.GetLocalPlayerController();
     if(LocalPC != None)
-        OldLocalPCTeam = LocalPC.GetTeamNum();
+        OldLocalPCTeam = GetViewerTeam();
+}
+
+// The team the local player sees the game from: a spectator's is the team of the player
+// they are watching (as in PawnIsEnemyOrBlue and IsTeammate), anyone else's is their own.
+simulated function int GetViewerTeam()
+{
+    if(LocalPC == None)
+    {
+        LocalPC = Level.GetLocalPlayerController();
+        if(LocalPC == None)
+            return 255;
+    }
+    if(LocalPC.PlayerReplicationInfo != None && LocalPC.PlayerReplicationInfo.bOnlySpectator && Pawn(LocalPC.ViewTarget) != None)
+        return Pawn(LocalPC.ViewTarget).GetTeamNum();
+    return LocalPC.GetTeamNum();
 }
 
 
@@ -930,7 +988,8 @@ simulated function Combiner GetSkinCombiner(int SkinNum)
 simulated function material ChangeToUTCompSkin(material SkinToChange, byte SkinNum)
 {
     local Combiner C;
-    local PlayerController LPC;
+    local int T;
+    local bool bTeam;
 
     if(SkinNum>0) return SkinVariant(SkinToChange, SKIN_DM);
 
@@ -954,8 +1013,15 @@ simulated function material ChangeToUTCompSkin(material SkinToChange, byte SkinN
 
     if(IsSpawnProtectionEnabled())
     {
-        LPC = Level.GetLocalPlayerController();
-        if(LPC != None && LPC.GetTeamNum() == GetTeamNum())
+        // Teammate (as the viewer sees it: a spectator through their view target) or, with
+        // no teams, the local player's own pawn. Everyone has team 255 in DM, so comparing
+        // teams alone gave every DM enemy the teammate colour.
+        T = GetTeamNum();
+        if(T != 255)
+            bTeam = (T == GetViewerTeam());
+        else
+            bTeam = (Controller != None && PlayerController(Controller) == Level.GetLocalPlayerController());
+        if(bTeam)
             SkinColor.Color=MakeClanSkin(Settings.SpawnProtectedUTCompSkinColorTeam);
         else
             SkinColor.Color=MakeClanSkin(Settings.SpawnProtectedUTCompSkinColor);
@@ -1203,11 +1269,10 @@ state Dying
     {
         if(Level.NetMode==NM_DedicatedServer || (Settings != None && !Settings.benableDarkSkinning))
             return;
-        if(Skins.Length >= 1 && Skins[0].IsA('Combiner'))
-        {
-           if(Combiner(Skins[0]).Material2==Combiner(Skins[0]).Material1 || Combiner(skins[0]).Material2.IsA('ConstantColor'))
-               Combiner(Skins[0]).CombineOperation=CO_Use_Color_From_Material1;
-        }
+        // Only this pawn's own pooled brightskin Combiner (mode 2 or 3); a Combiner from a
+        // package (custom model skins) is shared by every pawn using it.
+        if(SkinCombiners.Length > 0 && Skins.Length > 0 && Skins[0] == SkinCombiners[0])
+            SkinCombiners[0].CombineOperation=CO_Use_Color_From_Material1;
         OverlayMaterial=None;
         bUnlit=False;
         ambientGlow=0;

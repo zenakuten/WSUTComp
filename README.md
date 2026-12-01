@@ -14,6 +14,11 @@ V34
 - Netcode
   - Add "Push Grace" server setting (default on) to fix trade noregs for fully compensated weapons (cases where knockback hadn't reached your client yet)
   - Add "Vehicle Snap" client setting under Misc tab which disables smoothing for vehicles, which reduces some delay in vehicle positions at the cost of unsmooth vehicle movement
+- Optimizations
+  - Trim script calls in BS_xPlayer.ServerMove
+- General
+  - Remove shield overlay color on a spawned player once they fire in brightskin mode 3
+  - Fixed self-knockback failing to work after a teammate did splash damage next to your vehicle with teammate boosting disabled
 
 V33
 - Fix spectators seeing/hearing incorrect damage values while observing someone shoot a power node

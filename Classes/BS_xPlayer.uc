@@ -3489,10 +3489,12 @@ simulated function reskinall()
     local UTComp_xPawn P;
     if(Level.NetMode==NM_DedicatedServer)
         return;
+    // ColorSkins keeps invisible players invisible. Corpses keep their dark skin or DeRes
+    // materials.
     foreach dynamicactors(class'UTComp_xPawn', P)
     {
-        if(!P.bInvis)
-        P.ColorSkins();
+        if(!P.bPlayedDeath)
+            P.ColorSkins();
     }
 }
 
