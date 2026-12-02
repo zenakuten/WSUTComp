@@ -92,6 +92,10 @@ var config bool bKeepMomentumOnLanding;
 
 // warping fix stuff
 var config int MaxSavedMoves;
+// MOVE-TRIM: past MaxSavedMoves, clients free only their oldest saved moves instead of all of them
+var config bool bTrimSavedMoves; // MOVE-TRIM
+// MOVE-MERGE: clients also merge on-foot moves in the air and while walking with no input
+var config bool bMergeMoves; // MOVE-MERGE
 var config float NetMoveDelta;
 var config float MaxResponseTime;
 var config bool bMoveErrorAccumFix;
@@ -1102,6 +1106,8 @@ function SpawnReplicationClass()
     RepInfo.bKeepMomentumOnLanding = bKeepMomentumOnLanding;
 
     RepInfo.MaxSavedMoves = MaxSavedMoves;
+    RepInfo.bTrimSavedMoves = bTrimSavedMoves; // MOVE-TRIM
+    RepInfo.bMergeMoves = bMergeMoves; // MOVE-MERGE
     RepInfo.NetMoveDelta = NetMoveDelta;
     RepInfo.MaxResponseTime = MaxResponseTime;
     // ServerMove() clamps with the instance value, which PlayerController.PostBeginPlay() copies
@@ -2020,6 +2026,8 @@ static function FillPlayInfo (PlayInfo PlayInfo)
     PlayInfo.AddSetting("UTComp Movement", "bKeepMomentumOnLanding", "UTComp style gliding movement", security, weight,"Check");
     PlayInfo.AddSetting("UTComp Movement", "NetMoveDelta", "How often clients send move updates (default 0.011)", security, weight, "Text","0.011;0.001:0.022",,False,False);
     PlayInfo.AddSetting("UTComp Movement", "MaxSavedMoves", "Max saved moves for warp fix (default 300)", security, weight, "Text","300;100:750",,False,False);
+    PlayInfo.AddSetting("UTComp Movement", "bTrimSavedMoves", "Trim saved moves instead of clearing", security, weight, "Check"); // MOVE-TRIM
+    PlayInfo.AddSetting("UTComp Movement", "bMergeMoves", "High FPS move merging", security, weight, "Check"); // MOVE-MERGE
     PlayInfo.AddSetting("UTComp Movement", "MaxResponseTime", "delay for client move update (default 0.125)", security, weight, "Text","0.125;0.001:0.250",,False,False);
     PlayInfo.AddSetting("UTComp Movement", "bMoveErrorAccumFix", "use move accum fix (default false)", security, weight, "Check");
     PlayInfo.AddSetting("UTComp Movement", "MoveErrorAccumFixValue", "move accum fix value (default 0.009)", security, weight, "Text", "0.009:0.001:0.018",,false, false);
@@ -2093,8 +2101,8 @@ static event string GetDescriptionText(string PropName)
         case "bPlaceCopiesNearTracesOnly": return "Only moves rewound players into place (with collision on) when a lag-compensated trace passes close enough to hit them, instead of moving every player for every shot. Same hits; saves most of the per-shot engine work on busy servers. (default off)";
         case "bSinglePassTimeTravelTrace": return "Finds lag-compensated hits with one engine trace instead of two, saving a trace per shot and per projectile catch-up step. Same hits; hit locations on rewound players can differ only in the last decimal places. (default off)";
         case "bPushedFireStartGrace": return "A shot fired just as an enemy's hit pushes you still starts where you were on your screen, instead of from where the push already moved you on the server, so trades where both shots hit register for both players. Off: such shots fire from the pushed position and often miss. Applies to shock, super shock, lightning gun, classic sniper, rockets and flak. (default on)"; // PUSH-GRACE
-        case "VehicleUpdateMode": return "How often players in vehicles send their controls and aim to the server. Off is stock: drivers send every frame (about 20 KB/s at 460 fps) and passengers every second frame (about 14 KB/s). The move rate modes send at the NetMoveDelta rate, about 4-5 KB/s, and immediately whenever a fire button changes, or for drivers throttle, steering, jump or crouch, and for passengers crouch. 'Stock while firing' keeps the stock rate while a fire button is held, so held fire aims exactly as with Off. 'Move rate' keeps the lower rate while firing too, so shots fired while turning use aim up to one NetMoveDelta older. (default off)";
-        case "SpectatorUpdateRate": return "How often spectators send their camera to the server while it is still: watching, following a player, or waiting for the match. Stock sends every second frame, about 13 KB/s at 460 fps; 50, 20 and 10 per second are about 3, 1.5 and 1 KB/s. Stock already keeps only the newest of these moves, so the only effect is that the server gets the spectator's view a little later, which it only uses to pick what is in view when spectating from behind. A spectator flying the camera keeps the stock rate. (default off)";
+        case "VehicleUpdateMode": return "How often players in vehicles send their controls and aim to the server. Off is stock: drivers send every frame (about 20 KB/s at 460 FPS) and passengers every second frame (about 14 KB/s). The move rate modes send at the NetMoveDelta rate, about 4-5 KB/s, and immediately whenever a fire button changes, or for drivers throttle, steering, jump or crouch, and for passengers crouch. 'Stock while firing' keeps the stock rate while a fire button is held, so held fire aims exactly as with Off. 'Move rate' keeps the lower rate while firing too, so shots fired while turning use aim up to one NetMoveDelta older. (default off)";
+        case "SpectatorUpdateRate": return "How often spectators send their camera to the server while it is still: watching, following a player, or waiting for the match. Stock sends every second frame, about 13 KB/s at 460 FPS; 50, 20 and 10 per second are about 3, 1.5 and 1 KB/s. Stock already keeps only the newest of these moves, so the only effect is that the server gets the spectator's view a little later, which it only uses to pick what is in view when spectating from behind. A spectator flying the camera keeps the stock rate. (default off)";
         
         case "NodeIsolateBonusPct": return "Power Node Isolate Bonus Pct (20)";
         case "VehicleHealScore": return "Vehicle Heal Score (200)";
@@ -2108,10 +2116,12 @@ static event string GetDescriptionText(string PropName)
         case "bKeepMomentumOnLanding": return "UTComp style gliding movement";
         case "NetMoveDelta": return "How often clients send move updates, lower is faster (default 0.011)";
         case "MaxSavedMoves": return "Maximum saved moves for warping fix (default 300)";
+        case "bTrimSavedMoves": return "When a client's move history reaches Max saved moves, only its oldest moves are dropped, so the server's next position check still finds its move and nothing snaps. Off: the whole history is cleared, and the player snaps back and forward (rubber banding) at very high FPS and ping. No difference while the history stays under the limit. (default on)"; // MOVE-TRIM
+        case "bMergeMoves": return "Fixes uneven movement at high FPS on big maps: air control that stops working along one axis, staircased air strafing, and sliding after letting go of the keys. Stock clients already merge their frames into one physics step per NetMoveDelta (about 12 ms) while running with keys held; this also merges them in the air and while stopping or standing. Players then move like an 85 FPS client in those states; the camera still updates every frame. Jumps, dodges and landings are never merged. Airborne clients also send about 83 moves a second instead of half their FPS, which saves server CPU and upload. Does not help offline or the listen server host. (default on)"; // MOVE-MERGE
         case "MaxResponseTime": return "server delay for client move update before setting position (default 0.125)";
         case "bMoveErrorAccumFix": return "use server define movement accumulation (default false)";
         case "MoveErrorAccumFixValue": return "server defined movement accumulation value (default 0.009)";
-        case "SlopeClearance": return "Keeps players this far (uu) off steep ramps and terrain they slide on, so high fps can't sink them in (stuck on BSP/meshes, falling through terrain). Larger gaps let air control work next to slopes at very high fps. 0 disables. (default 0.1)";
+        case "SlopeClearance": return "Keeps players this far (uu) off steep ramps and terrain they slide on, so high FPS can't sink them in (stuck on BSP/meshes, falling through terrain). Larger gaps let air control work next to slopes at very high FPS. 0 disables. (default 0.1)";
         case "StartingHealth": return "Starting health of players (100)";
         case "StartingArmor": return "Starting armor of players (0)";
         case "bUseLinkMesh": return "Use linkmesh logic for vehicle netcode (true)";
@@ -2549,6 +2559,10 @@ defaultproperties
 
      bKeepMomentumOnLanding=true
      MaxSavedMoves=750
+     // MOVE-TRIM
+     bTrimSavedMoves=true
+     // MOVE-MERGE
+     bMergeMoves=true
      NetMoveDelta=0.011
      MaxResponseTime=0.125000
      bMoveErrorAccumFix=false

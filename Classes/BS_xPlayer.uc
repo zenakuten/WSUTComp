@@ -211,6 +211,8 @@ var EmoticonsReplicationInfo EmoteInfo;
 
 // Modern Player from kokuei
 var int MaxSavedMoves;
+var bool bTrimSavedMoves; // MOVE-TRIM: client copy of RepInfo.bTrimSavedMoves
+var bool bMergeMoves;     // MOVE-MERGE: client copy of RepInfo.bMergeMoves
 var config float SavedMovesWarningInterval;
 var float LastSavedMovesWarning;
 var int TauntCount;
@@ -902,6 +904,8 @@ function SetMaxSavedMoves()
     if(RepInfo != None)
 	{
         MaxSavedMoves = RepInfo.MaxSavedMoves;
+        bTrimSavedMoves = RepInfo.bTrimSavedMoves; // MOVE-TRIM
+        bMergeMoves = RepInfo.bMergeMoves;         // MOVE-MERGE
 		DbgLog("Set MaxSavedMoves="$MaxSavedMoves);
 	}
 }
@@ -5386,7 +5390,7 @@ event ClientSetViewTarget(Actor a)
 // PlayerController, with the exception of the GetFreeMove() call.
 // GetFreeMove() is replaced with GetFreeMoveEx(), which respects the
 // configurable MaxSavedMoves value. This is to prevent rubberbanding when
-// playing on high fps and/or high ping.
+// playing on high FPS and/or high ping.
 function ReplicateMove
 (
     float DeltaTime,
@@ -5398,9 +5402,9 @@ function ReplicateMove
     local SavedMove NewMove, OldMove, AlmostLastMove, LastMove;
     local byte ClientRoll;
     local float OldTimeDelta, NetMoveDelta;
-    local int OldAccel;
+    local int OldAccel, MoveCount;
     local vector BuildAccel, AccelNorm, MoveLoc, CompareAccel;
-	local bool bPendingJumpStatus;
+	local bool bPendingJumpStatus, bMerge;
 
 	MaxResponseTime = Default.MaxResponseTime * Level.TimeDilation;
 	DeltaTime = FMin(DeltaTime, MaxResponseTime);
@@ -5413,6 +5417,7 @@ function ReplicateMove
         AccelNorm = Normal(NewAccel);
         while ( LastMove.NextMove != None )
         {
+            MoveCount++; // MOVE-TRIM: ends as the list length - 1
             // find most recent interesting move to send redundantly
             if ( LastMove.IsJumpMove() )
 			{
@@ -5448,6 +5453,24 @@ function ReplicateMove
 			if ( (LastMove.Acceleration != CompareAccel) && ((normal(LastMove.Acceleration) Dot CompareAccel) < 0.95) )
 				OldMove = LastMove;
 		}
+
+        // MOVE-TRIM: at MaxSavedMoves, free only the oldest moves (as 3374 does at 100) so the
+        // list stays at MaxSavedMoves. GetFreeMoveEx would otherwise clear all of them, including
+        // the move the server's next position check matches, which snaps the player back.
+        // At least 2 are kept, so LastMove, AlmostLastMove and PendingMove stay in the list.
+        if ( bTrimSavedMoves && MoveCount >= MaxSavedMoves && MaxSavedMoves > 1 )      // MOVE-TRIM
+        {                                                                               // MOVE-TRIM
+            for ( MoveCount -= MaxSavedMoves - 1; MoveCount > 0; MoveCount-- )          // MOVE-TRIM
+            {                                                                           // MOVE-TRIM
+                NewMove = SavedMoves;                                                   // MOVE-TRIM
+                SavedMoves = NewMove.NextMove;                                          // MOVE-TRIM
+                if ( NewMove == OldMove )                                               // MOVE-TRIM
+                    OldMove = None; // cleared below, so no use as the redundant move   // MOVE-TRIM
+                NewMove.Clear();                                                        // MOVE-TRIM
+                NewMove.NextMove = FreeMoves;                                           // MOVE-TRIM
+                FreeMoves = NewMove;                                                    // MOVE-TRIM
+            }                                                                           // MOVE-TRIM
+        }                                                                               // MOVE-TRIM
     }
 
     // Get a SavedMove actor to store the movement in.
@@ -5461,22 +5484,53 @@ function ReplicateMove
     ProcessMove(NewMove.Delta, NewMove.Acceleration, NewMove.DoubleClickMove, DeltaRot);
 
 	// see if the two moves could be combined
-	if ( (PendingMove != None) && (Pawn != None) && (Pawn.Physics == PHYS_Walking)
+	// MOVE-MERGE: the stock test, split so bMergeMoves can add cases. With it off it gives
+	// exactly the stock result: walking, keys held, both DCLICK_None, same direction.
+	// On, it adds falling moves and walking with no input. A merged move is
+	// re-simulated from the pending move's start as one step, so client and server run
+	// NetMoveDelta-sized physics steps. At high FPS, per-frame steps lose velocity changes
+	// to float rounding of Location on big maps (OldUnreal issue #392).
+	if ( (PendingMove != None) && (Pawn != None)
 		&& (NewMove.Delta + PendingMove.Delta < MaxResponseTime)
-		&& (NewAccel != vect(0,0,0))
-		&& (PendingMove.SavedPhysics == PHYS_Walking)
 		&& !PendingMove.bPressedJump && !NewMove.bPressedJump
 		&& (PendingMove.bRun == NewMove.bRun)
 		&& (PendingMove.bDuck == NewMove.bDuck)
 		&& (PendingMove.bDoubleJump == NewMove.bDoubleJump)
-		&& (PendingMove.DoubleClickMove == DCLICK_None)
-		&& (NewMove.DoubleClickMove == DCLICK_None)
-		&& ((Normal(PendingMove.Acceleration) Dot Normal(NewAccel)) > 0.99)
 		&& (Level.TimeDilation >= 0.9) )
+	{
+		if ( Pawn.Physics == PHYS_Walking )
+		{
+			if ( (PendingMove.SavedPhysics == PHYS_Walking)
+				&& (PendingMove.DoubleClickMove == DCLICK_None)
+				&& (NewMove.DoubleClickMove == DCLICK_None) )
+			{
+				if ( NewAccel != vect(0,0,0) )
+					bMerge = (Normal(PendingMove.Acceleration) Dot Normal(NewAccel)) > 0.99;
+				else                                                                   // MOVE-MERGE
+					bMerge = bMergeMoves && (PendingMove.Acceleration == vect(0,0,0)); // MOVE-MERGE
+			}
+		}
+		// MOVE-MERGE: both moves started in the air and the pending one ended there (so no
+		// landing to replay), no double jump, and no dodge start (DCLICK_Active is the
+		// dodge's own flight)
+		else if ( (Pawn.Physics == PHYS_Falling) && bMergeMoves                           // MOVE-MERGE
+			&& (PendingMove.SavedPhysics == PHYS_Falling) && !NewMove.bDoubleJump        // MOVE-MERGE
+			&& (PendingMove.DoubleClickMove == NewMove.DoubleClickMove)                  // MOVE-MERGE
+			&& ((NewMove.DoubleClickMove == DCLICK_None) || (NewMove.DoubleClickMove == DCLICK_Active)) ) // MOVE-MERGE
+		{                                                                                 // MOVE-MERGE
+			if ( NewAccel != vect(0,0,0) )                                                // MOVE-MERGE
+				bMerge = (Normal(PendingMove.Acceleration) Dot Normal(NewAccel)) > 0.99;  // MOVE-MERGE
+			else                                                                          // MOVE-MERGE
+				bMerge = (PendingMove.Acceleration == vect(0,0,0));                       // MOVE-MERGE
+		}                                                                                 // MOVE-MERGE
+	}
+	if ( bMerge )
 	{
 		Pawn.SetLocation(PendingMove.GetStartLocation());
 		Pawn.Velocity = PendingMove.StartVelocity;
-		if ( PendingMove.StartBase != Pawn.Base);
+		// Stock had a stray ';' after this if (fixed in 3374), so SetBase ran every time.
+		// Skipping it is exact here: SetBase does nothing for an unchanged base on a client.
+		if ( PendingMove.StartBase != Pawn.Base )
 			Pawn.SetBase(PendingMove.StartBase);
 		Pawn.Floor = PendingMove.StartFloor;
 		NewMove.Delta += PendingMove.Delta;
@@ -5626,7 +5680,7 @@ function bool SpectatorMoveWaits(SavedMove NewMove)
 // Get the next free move, maintaining a maximum of MaxSavedMoves.
 //
 // The original GetFreeMove() function limits saved move history to 100
-// elements. Unfortunately, this causes rubberbanding on high fps due to the
+// elements. Unfortunately, this causes rubberbanding on high FPS due to the
 // loss of saved move history. Since GetFreeMove() is marked final, we must
 // reimplement it and it's callers.
 function SavedMove GetFreeMoveEx() {
@@ -5635,6 +5689,11 @@ function SavedMove GetFreeMoveEx() {
 
     if ( FreeMoves == None )
     {
+        // MOVE-TRIM: ReplicateMove already keeps the list at MaxSavedMoves, so there's
+        // nothing to count or clear
+        if ( bTrimSavedMoves && MaxSavedMoves > 1 )  // MOVE-TRIM
+            return Spawn(class'SavedMove');          // MOVE-TRIM
+
         // don't allow more than MaxSavedMoves
         For ( s=SavedMoves; s!=None; s=s.NextMove )
         {
@@ -6706,6 +6765,10 @@ defaultproperties
      bDidWhitelistCheck=False
 
     MaxSavedMoves=750
+    // MOVE-TRIM
+    bTrimSavedMoves=true
+    // MOVE-MERGE
+    bMergeMoves=true
     SavedMovesWarningInterval=5.0
     LastSavedMovesWarning=0     
     TauntCount=0

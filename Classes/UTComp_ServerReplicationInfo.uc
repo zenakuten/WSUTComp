@@ -70,6 +70,8 @@ var bool bEnableEmoticons;
 var bool bKeepMomentumOnLanding;
 
 var int MaxSavedMoves;
+var bool bTrimSavedMoves; // MOVE-TRIM
+var bool bMergeMoves; // MOVE-MERGE
 var float NetMoveDelta;
 var float MaxResponseTime;
 var bool bMoveErrorAccumFix;
@@ -107,7 +109,7 @@ replication
         NodeIsolateBonusPct, VehicleHealScore, VehicleDamagePoints, PowerNodeScore, PowerCoreScore, NodeHealBonusPct, 
         bNodeHealBonusForLockedNodes, bNodeHealBonusForConstructor, bSilentAdmin, bUseDefaultScoreboardColor, 
         bEnableWhitelist, bUseWhitelist, WhitelistBanMessage, bDebugLogging,
-        bAllowColorWeapons, bDamageIndicator, MaxSavedMoves, bEnableEmoticons, bKeepMomentumOnLanding, NetMoveDelta, VehicleUpdateMode, SpectatorUpdateRate,
+        bAllowColorWeapons, bDamageIndicator, MaxSavedMoves, bTrimSavedMoves, bMergeMoves, bEnableEmoticons, bKeepMomentumOnLanding, NetMoveDelta, VehicleUpdateMode, SpectatorUpdateRate,
         MaxResponseTime, bMoveErrorAccumFix, MoveErrorAccumFixValue, SlopeClearance, bLimitTaunts, TauntCount,
         bAllowTeamRadar, bAllowTeamRadarMap, TeamRadarCullDistance,
 		bDisableCameraShake, bAllowTerrainDodge, bSpectatorVoiceChat;
@@ -170,6 +172,10 @@ defaultproperties
      bEnableEmoticons=true
      bKeepMomentumOnLanding=true
      MaxSavedMoves=750
+     // MOVE-TRIM
+     bTrimSavedMoves=true
+     // MOVE-MERGE
+     bMergeMoves=true
      NetMoveDelta=0.011
      MaxResponseTime=0.125000
      bMoveErrorAccumFix=false

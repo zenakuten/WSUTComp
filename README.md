@@ -17,6 +17,11 @@ V35
   - Add "Vehicle Snap" client setting under Misc tab which disables smoothing for vehicles, which reduces some delay in vehicle positions at the cost of unsmooth vehicle movement
   - The Shock combo is now entirely client-side as a setting in the UTComp menu (default on)
   - Immediately hide your own shock ball after completing a combo if you disable client combo above (the shock ball continued to fly even after the combo completed and got worse with higher ping)
+- Movement
+  - Add "High FPS move merging" server setting (default on) which fixes uneven movement at high FPS on big maps: air control that stops working along one axis, staircased air strafing, and sliding after letting go of the keys
+    - Relevant issue: https://github.com/OldUnreal/UT2004Patches/issues/392
+    - Airborne players also send far fewer move updates at high FPS, which saves server CPU and upload
+  - Add "Trim saved moves instead of clearing" server setting (default on) which drops only the oldest saved moves when a client reaches Max saved moves, instead of clearing them all and rubber banding at high FPS and ping
 - Optimizations
   - Trim script calls in BS_xPlayer.ServerMove
 - General
