@@ -2296,10 +2296,10 @@ function InitStatsOverride()
 
 defaultproperties
 {
-     FriendlyName="Wicked Sick UTComp V33"
+     FriendlyName="Wicked Sick UTComp V35"
      FriendlyVersionPrefix="UTComp Version"
      FriendlyVersionName="Wicked Sick"
-     FriendlyVersionNumber="V33"
+     FriendlyVersionNumber="V35"
      Description="A mutator for warmup, brightskins, hitsounds, enhanced netcode, adjustable player scoring and various other features."
      bNetTemporary=True
      bAlwaysRelevant=True

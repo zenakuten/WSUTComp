@@ -10,7 +10,7 @@ Based on [UTCompOmni 1.71](https://github.com/zenakuten/UTCompOmni), which was i
 
 Release Notes
 
-V34
+V35
 - Netcode
   - Add handling for unregistered shots caused by knockback not yet reaching your client
     - Add "Push Grace" server setting (default on) when firing fully-compensated weapons (anything except Assault Rifle, Bio, Link, Minigun)
@@ -24,6 +24,12 @@ V34
   - Fixed self-knockback failing to work after a teammate did splash damage next to your vehicle with teammate boosting disabled
   - Fix brightskin appearance for spectators
   - Fix Shock, Flak, and SSR aiming from the server instead of your client when you held down fire after firing using the other fire mode (e.g. when clicking Shock alt, then holding primary before the refire time)
+
+V34
+- fix missing team-color material initialization for shock beams, combos, bio and flak
+- fix accessed none warning spam in lag-compensated collision copy traces
+- fix fos client owner replication so identity reporting can initialize
+- add standalone fos connection and disconnection audit logs
 
 V33
 - Fix spectators seeing/hearing incorrect damage values while observing someone shoot a power node
