@@ -795,6 +795,7 @@ simulated function PlayDyingSound()
 simulated function ColorSkins()
 {
     local int i;
+    local Material M;
 
     if(Level.NetMode==NM_DedicatedServer)
         return;
@@ -807,9 +808,17 @@ simulated function ColorSkins()
         if(!bSkinsSaved)
         {
             if(bOldInvis && i < 4 && Skins[i] == InvisMaterial)
-                SavedSkins[i]=RealSkins[i];
+                M=RealSkins[i];
             else
-                SavedSkins[i]=Skins[i];
+                M=Skins[i];
+            // SpeciesType.Setup only puts skins on the first time (and on a client team
+            // change), and Setup runs again on every possess: a bot leaving a vehicle in ONS.
+            // So a slot can still hold this pawn's own pooled Combiner. Saved as the original,
+            // it became its own Material1 and the renderer recursed in
+            // UCombiner::PreSetMaterial until the stack overflowed (the game froze). Keep the
+            // original saved before it instead.
+            if(M == None || i >= SkinCombiners.Length || M != SkinCombiners[i])
+                SavedSkins[i]=M;
         }
         if(bOldInvis && i < 4)
         {

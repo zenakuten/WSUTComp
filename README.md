@@ -23,7 +23,7 @@ V35
   - Remove shield overlay color on a spawned player once they fire in brightskin mode 3
   - Fixed self-knockback failing to work after a teammate did splash damage next to your vehicle with teammate boosting disabled
   - Fix brightskin appearance for spectators
-  - Fix Shock, Flak, and SSR aiming from the server instead of your client when you held down fire after firing using the other fire mode (e.g. when clicking Shock alt, then holding primary before the refire time)
+  - Fix Shock, Flak, and SSR aiming from the server instead of your client when holding fire after using the other fire mode before the refire interval (e.g. when clicking Shock alt, then holding primary before the refire time)
 
 V34
 - fix missing team-color material initialization for shock beams, combos, bio and flak
