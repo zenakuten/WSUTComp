@@ -52,6 +52,10 @@ var vector PendingLocation;
 var rotator PendingRotation;
 var bool bPendingRotation;
 
+// NATIVE-COPY-TRACE: a plain cylinder (no mesh), so NativeTrace can test it where it
+// would be placed without moving it or turning its collision on. Set by SetPawn.
+var bool bNativeTrace;
+
 
 function PostBeginPlay()
 {
@@ -123,6 +127,10 @@ function SetPawn(Pawn Other)
     {
         SetCollisionSize(CopiedPawn.CollisionRadius, CopiedPawn.CollisionHeight);
     }
+
+    // NATIVE-COPY-TRACE: with no mesh, the copy's primitive is the engine's plain
+    // cylinder. A copy that once had a vehicle's mesh linked keeps the old path.
+    bNativeTrace = bUseCylinderCollision && Mesh == None;
 }
 
 /*
@@ -325,6 +333,23 @@ function PlaceNear(vector Start, vector Dir, float DirSizeSq)
     }
 
     Place();
+}
+
+// NATIVE-COPY-TRACE: whether the line Start-End hits this copy where TimeTravelPawn
+// rewound it (PendingLocation), without moving it. TraceThisActor tests the actor's
+// own primitive, with no collision hash and no need for bCollideActors (engine
+// UnScript.cpp execTraceThisActor), using the same cylinder test as TraceActors. A
+// cylinder is the same wherever it is, so the line is shifted by the difference
+// instead of moving the copy, and the hit shifted back. Only for bNativeTrace copies.
+final function bool NativeTrace(out vector HitLoc, out vector HitNorm, vector Start, vector End)
+{
+    local vector Off;
+
+    Off = Location - PendingLocation;
+    if(TraceThisActor(HitLoc, HitNorm, End + Off, Start + Off)) // true = no hit
+        return false;
+    HitLoc -= Off;
+    return true;
 }
 
 // Moves the copy to where TimeTravelPawn rewound it and turns its collision on

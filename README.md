@@ -24,6 +24,8 @@ V35
   - Add "Trim saved moves instead of clearing" server setting (default on) which drops only the oldest saved moves when a client reaches Max saved moves, instead of clearing them all and rubber banding at high FPS and ping
 - Optimizations
   - Trim script calls in BS_xPlayer.ServerMove
+  - Add "Native Lag-Comp Player Traces" server setting (default on) which checks lag-compensated shots against rewound players on foot with a direct engine check, instead of moving each one into place with collision on for every trace
+  - Use native integer math for the NewNet tick stamps, and fewer script calls when sorting out what a lag-compensated trace hit
 - General
   - Remove shield overlay color on a spawned player once they fire in brightskin mode 3
   - Fixed self-knockback failing to work after a teammate did splash damage next to your vehicle with teammate boosting disabled
