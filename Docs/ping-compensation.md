@@ -265,6 +265,18 @@ In that case the start must also be in sight of the server's eye position
 (`FastTrace`). The rocket and flak callers pass the uncapped `PingDT`. Their own
 `PingDT` is capped at the projectile fudge.
 
+**Link beam hits (`bClientLinkBeamHits`, default on).** <!-- LINK-AIM --> The link
+beam has no single shot. While it is held, the server's fire timer makes a hit every
+`FireRate` seconds and traces along its own copy of the shooter's view, which can be
+a move or more behind. With this setting, the client sends each hit itself from
+`NewNet_LinkFire.PlayFiring` (`NewNet_LinkGun.NewNet_ServerBeamHit`): its clock stamp,
+its aim (yaw and pitch packed in one int) and its eye position. The server rewinds by
+that hit's own `PingDT`, checks the eye position with `IsReasonableFireStart`, and
+does the hit in `NewNet_LinkFire.ClientBeamHit`. The server's timer then only keeps
+the beam alive; it hits by itself only when the client's hits fall two behind. A
+token bucket (`TakeBeamToken`, at the fire rate, up to 2 saved) stops a client from
+hitting faster. Linking and the beam's look stay server-side, every tick.
+
 ### 5.3 Server: the rewound trace (`NewNet_ShockBeamFire.DoTrace`)
 
 `StartFire` eventually drives the fire mode to `DoFireEffect` → **`DoTrace`**

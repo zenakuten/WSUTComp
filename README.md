@@ -13,7 +13,9 @@ Release Notes
 V35
 - Netcode
   - Add handling for unregistered shots caused by knockback not yet reaching your client
-    - Add "Push Grace" server setting (default on) when firing fully-compensated weapons (anything except Assault Rifle, Bio, Link, Minigun)
+    - Add "Push Grace" server setting (default on) when firing fully-compensated weapons (anything except Assault Rifle, Bio, Link plasma, Minigun; the Link beam is included when "Link Beam Client Aim" is on)
+  - Add "Link Beam Client Aim" server setting (default on): each Link beam hit follows the aim and position you had on your screen, so the beam no longer trails strafing targets and the first hit after a flick lands where you aimed
+  - Your own Link beam now appears the moment you press fire and disappears the moment you release, instead of about one ping late at both ends (quick taps showed no beam at all)
   - Add "Vehicle Snap" client setting under Misc tab which disables smoothing for vehicles, which reduces some delay in vehicle positions at the cost of unsmooth vehicle movement
   - The Shock combo is now entirely client-side as a setting in the UTComp menu (default on)
   - Immediately hide your own shock ball after completing a combo if you disable client combo above (the shock ball continued to fly even after the combo completed and got worse with higher ping)

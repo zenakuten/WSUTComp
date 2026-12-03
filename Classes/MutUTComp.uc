@@ -131,6 +131,9 @@ var config bool bNativeCopyTraces; // NATIVE-COPY-TRACE
 // PUSH-GRACE: keep a NewNet shot's client fire start when a push its client hadn't seen
 // yet explains the gap, see IsReasonableFireStart
 var config bool bPushedFireStartGrace; // PUSH-GRACE
+// LINK-AIM: the client sends each link beam hit with its own aim, fire start and stamp,
+// see NewNet_LinkGun.NewNet_ServerBeamHit
+var config bool bClientLinkBeamHits; // LINK-AIM
 var config byte VehicleUpdateMode;
 var config byte SpectatorUpdateRate;
 var config array<string> IgnoredHitSounds;
@@ -1207,6 +1210,7 @@ function SpawnReplicationClass()
     RepInfo.MaxSavedMoves = MaxSavedMoves;
     RepInfo.bTrimSavedMoves = bTrimSavedMoves; // MOVE-TRIM
     RepInfo.bMergeMoves = bMergeMoves; // MOVE-MERGE
+    RepInfo.bClientLinkBeamHits = bClientLinkBeamHits; // LINK-AIM
     RepInfo.NetMoveDelta = NetMoveDelta;
     RepInfo.MaxResponseTime = MaxResponseTime;
     // ServerMove() clamps with the instance value, which PlayerController.PostBeginPlay() copies
@@ -2107,6 +2111,7 @@ static function FillPlayInfo (PlayInfo PlayInfo)
     PlayInfo.AddSetting("UTComp NewNet", "bSinglePassTimeTravelTrace", "Single-Pass Lag-Comp Traces", security, weight, "Check");
     PlayInfo.AddSetting("UTComp NewNet", "bNativeCopyTraces", "Native Lag-Comp Player Traces", security, weight, "Check"); // NATIVE-COPY-TRACE
     PlayInfo.AddSetting("UTComp NewNet", "bPushedFireStartGrace", "Push Grace", security, weight, "Check"); // PUSH-GRACE
+    PlayInfo.AddSetting("UTComp NewNet", "bClientLinkBeamHits", "Link Beam Client Aim", security, weight, "Check"); // LINK-AIM
     PlayInfo.AddSetting("UTComp NewNet", "VehicleUpdateMode", "Vehicle Update Rate", security, weight, "Select", "0;Off (stock);1;Move rate, stock while firing;2;Move rate");
     PlayInfo.AddSetting("UTComp NewNet", "SpectatorUpdateRate", "Spectator Update Rate", security, weight, "Select", "0;Off (stock);50;50 per second;20;20 per second;10;10 per second");
     PlayInfo.AddSetting("UTComp NewNet", "MinNetSpeed", "Minimum NetSpeed for Clients",255, weight, "Text","0;0:100000000",);
@@ -2201,7 +2206,8 @@ static event string GetDescriptionText(string PropName)
         case "bPlaceCopiesNearTracesOnly": return "Only moves rewound players into place (with collision on) when a lag-compensated trace passes close enough to hit them, instead of moving every player for every shot. Same hits; saves most of the per-shot engine work on busy servers. (default off)";
         case "bNativeCopyTraces": return "Tests rewound players on foot with a direct engine check instead of moving each one into place with collision on for every lag-compensated trace. Same hits; saves most of the per-shot engine work for players on foot. Vehicles are unaffected. (default on)"; // NATIVE-COPY-TRACE
         case "bSinglePassTimeTravelTrace": return "Finds lag-compensated hits with one engine trace instead of two, saving a trace per shot and per projectile catch-up step. Same hits; hit locations on rewound players can differ only in the last decimal places. (default off)";
-        case "bPushedFireStartGrace": return "A shot fired just as an enemy's hit pushes you still starts where you were on your screen, instead of from where the push already moved you on the server, so trades where both shots hit register for both players. Off: such shots fire from the pushed position and often miss. Applies to shock, super shock, lightning gun, classic sniper, rockets and flak. (default on)"; // PUSH-GRACE
+        case "bPushedFireStartGrace": return "A shot fired just as an enemy's hit pushes you still starts where you were on your screen, instead of from where the push already moved you on the server, so trades where both shots hit register for both players. Off: such shots fire from the pushed position and often miss. Applies to shock, super shock, lightning gun, classic sniper, rockets and flak, and the link beam when Link Beam Client Aim is on. (default on)"; // PUSH-GRACE
+        case "bClientLinkBeamHits": return "Link beam damage follows the aim and position you had on your screen when each hit happened, instead of the server's slightly older copy of your view. Fixes the beam trailing strafing targets and the first hit after a flick. Off: the server aims each hit itself. (default on)"; // LINK-AIM
         case "VehicleUpdateMode": return "How often players in vehicles send their controls and aim to the server. Off is stock: drivers send every frame (about 20 KB/s at 460 FPS) and passengers every second frame (about 14 KB/s). The move rate modes send at the NetMoveDelta rate, about 4-5 KB/s, and immediately whenever a fire button changes, or for drivers throttle, steering, jump or crouch, and for passengers crouch. 'Stock while firing' keeps the stock rate while a fire button is held, so held fire aims exactly as with Off. 'Move rate' keeps the lower rate while firing too, so shots fired while turning use aim up to one NetMoveDelta older. (default off)";
         case "SpectatorUpdateRate": return "How often spectators send their camera to the server while it is still: watching, following a player, or waiting for the match. Stock sends every second frame, about 13 KB/s at 460 FPS; 50, 20 and 10 per second are about 3, 1.5 and 1 KB/s. Stock already keeps only the newest of these moves, so the only effect is that the server gets the spectator's view a little later, which it only uses to pick what is in view when spectating from behind. A spectator flying the camera keeps the stock rate. (default off)";
         
@@ -2489,6 +2495,7 @@ defaultproperties
      bNativeCopyTraces=True // NATIVE-COPY-TRACE
      // PUSH-GRACE
      bPushedFireStartGrace=true
+     bClientLinkBeamHits=true // LINK-AIM
      VehicleUpdateMode=0
      SpectatorUpdateRate=0
      bSpectatorVoiceChat=False

@@ -72,6 +72,7 @@ var bool bKeepMomentumOnLanding;
 var int MaxSavedMoves;
 var bool bTrimSavedMoves; // MOVE-TRIM
 var bool bMergeMoves; // MOVE-MERGE
+var bool bClientLinkBeamHits; // LINK-AIM
 var float NetMoveDelta;
 var float MaxResponseTime;
 var bool bMoveErrorAccumFix;
@@ -109,7 +110,7 @@ replication
         NodeIsolateBonusPct, VehicleHealScore, VehicleDamagePoints, PowerNodeScore, PowerCoreScore, NodeHealBonusPct, 
         bNodeHealBonusForLockedNodes, bNodeHealBonusForConstructor, bSilentAdmin, bUseDefaultScoreboardColor, 
         bEnableWhitelist, bUseWhitelist, WhitelistBanMessage, bDebugLogging,
-        bAllowColorWeapons, bDamageIndicator, MaxSavedMoves, bTrimSavedMoves, bMergeMoves, bEnableEmoticons, bKeepMomentumOnLanding, NetMoveDelta, VehicleUpdateMode, SpectatorUpdateRate,
+        bAllowColorWeapons, bDamageIndicator, MaxSavedMoves, bTrimSavedMoves, bMergeMoves, bClientLinkBeamHits, bEnableEmoticons, bKeepMomentumOnLanding, NetMoveDelta, VehicleUpdateMode, SpectatorUpdateRate,
         MaxResponseTime, bMoveErrorAccumFix, MoveErrorAccumFixValue, SlopeClearance, bLimitTaunts, TauntCount,
         bAllowTeamRadar, bAllowTeamRadarMap, TeamRadarCullDistance,
 		bDisableCameraShake, bAllowTerrainDodge, bSpectatorVoiceChat;
