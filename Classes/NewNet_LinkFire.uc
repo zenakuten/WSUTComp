@@ -555,6 +555,11 @@ function ClientBeamHit(float ClientPingDT, rotator R, vector V)
     else
         PawnHitLocation = HitLocation;
 
+    // With bLimitLinkBeamTraces, the ticks after this hit reuse its rewound trace
+    // instead of making their own, so client hits cost no extra traces
+    if(ClientPingDT > 0.0 && NewNet_LinkGun(Weapon).M.bLimitLinkBeamTraces)
+        SaveLagCompTrace(Other, VSize(HitLocation - StartTrace));
+
     if ( Other != None && Other != Instigator && !IsLinkable(Other) )
         bIsHealingObjective = DoBeamDamage(LinkGun, Other, HitLocation, PawnHitLocation, X);
     if ( Vehicle(LockedPawn) != None )

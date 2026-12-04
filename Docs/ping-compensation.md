@@ -275,7 +275,10 @@ that hit's own `PingDT`, checks the eye position with `IsReasonableFireStart`, a
 does the hit in `NewNet_LinkFire.ClientBeamHit`. The server's timer then only keeps
 the beam alive; it hits by itself only when the client's hits fall two behind. A
 token bucket (`TakeBeamToken`, at the fire rate, up to 2 saved) stops a client from
-hitting faster. Linking and the beam's look stay server-side, every tick.
+hitting faster. Linking and the beam's look stay server-side, every tick. With
+`bLimitLinkBeamTraces` on, `ClientBeamHit` stores its rewound trace in the beam's
+trace cache (`SaveLagCompTrace`), so the ticks after a hit reuse it instead of
+tracing again.
 
 ### 5.3 Server: the rewound trace (`NewNet_ShockBeamFire.DoTrace`)
 

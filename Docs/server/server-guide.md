@@ -136,7 +136,7 @@ for the technical background.
 | Setting | Property | Type | Default | Notes |
 |---------|----------|------|---------|-------|
 | Enable Enhanced Netcode | `bEnableEnhancedNetcode` | Check | On | Master switch for NewNet hit detection. Rewinds other players to where the shooter saw them when checking hits. Players can still turn it off for themselves (UTComp menu, Miscellaneous). Changes apply from the next map. |
-| Limit Link Beam Lag-Comp Traces | `bLimitLinkBeamTraces` | Check | Off | Between hits, the link beam reuses its last lag-compensated trace instead of re-tracing every server tick. Hits always get a fresh trace, so damage and healing are unchanged. |
+| Limit Link Beam Lag-Comp Traces | `bLimitLinkBeamTraces` | Check | Off | Between hits, the link beam reuses its last lag-compensated trace instead of re-tracing every server tick. Hits always get a fresh trace, so damage and healing are unchanged. With Link Beam Client Aim on, each hit's trace (along your aim) is the one reused until the next refresh, so client hits add no extra traces. <!-- LINK-AIM --> |
 | Link Beam Lag-Comp Trace Interval | `LinkBeamTraceInterval` | Text (0-1) | 0.020 | Seconds a link beam trace is reused between hits. Higher saves more CPU; lower keeps link-ups and other players' view of the beam closer to every tick. |
 | Maximum NetSpeed for Clients | `MaxNetSpeed` | Text (0-100000000) | 100000000 | Highest netspeed (bytes/sec) clients may use. The server's `MaxClientRate` / `MaxInternetClientRate` still caps it. Admin level 255. |
 | Minimum NetSpeed for Clients | `MinNetSpeed` | Text (0-100000000) | 10000 | Lowest netspeed (bytes/sec) clients may use. Too low results in packet loss-like symptoms. Admin level 255. |
