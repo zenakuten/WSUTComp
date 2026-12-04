@@ -634,7 +634,7 @@ function AddVehicleHealBonus(float Bonus)
 	{
 		Level.Game.ScoreObjective(self, PendingVehicleHealBonus);
 		Level.Game.ScoreEvent(self, PendingVehicleHealBonus, "heal_vehicle");
-		PendingVehicleHealBonus = Max(0.0, PendingVehicleHealBonus - 1.0);
+		PendingVehicleHealBonus = 0.0; // all of it was awarded above
 	}
 }
 
@@ -646,7 +646,7 @@ function AddVehicleDamageBonus(float Bonus)
 	{
 		Level.Game.ScoreObjective(self, PendingVehicleDamageBonus);
 		Level.Game.ScoreEvent(self, PendingVehicleDamageBonus, "hurt_vehicle");
-		PendingVehicleDamageBonus = Max(0.0, PendingVehicleDamageBonus - 1.0);
+		PendingVehicleDamageBonus = 0.0; // all of it was awarded above
 	}
 }
 
@@ -658,7 +658,7 @@ function AddPallyShieldBonus(float Bonus)
 	{
 		Level.Game.ScoreObjective(self, PendingPallyShieldBonus);
 		Level.Game.ScoreEvent(self, PendingPallyShieldBonus, "pally_absorb");
-		PendingPallyShieldBonus = Max(0.0, PendingPallyShieldBonus - 1.0);
+		PendingPallyShieldBonus = 0.0; // all of it was awarded above
 	}
 }
 
