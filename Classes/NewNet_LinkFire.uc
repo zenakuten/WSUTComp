@@ -191,6 +191,12 @@ simulated function ModeTick(float dt)
 				// save difference
 				CurrentAimError.Yaw = CurrentAimError.Yaw - Instigator.Rotation.Yaw;
 			}
+			// AIM-NOBOTS: the full aim pass (BS_xPlayer.AdjustAim) traces and picks a
+			// target only to warn bots and monsters of incoming fire (InstantWarnTarget);
+			// for a player it then returns CrosshairAim. With none in the game, skip to it.
+			else if ( Level.Game.NumBots == 0 && BS_xPlayer(Instigator.Controller) != None
+				&& !Level.Game.IsA('Invasion') )
+				Aim = BS_xPlayer(Instigator.Controller).CrosshairAim(StartTrace, false);
 			else
 	            Aim = GetPlayerAim(StartTrace, AimError);
 

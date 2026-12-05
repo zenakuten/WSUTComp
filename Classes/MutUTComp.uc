@@ -123,7 +123,6 @@ var config bool bUseDefaultScoreboardColor;
 var config float PawnCollisionHistoryLength;
 var config bool bLimitLinkBeamTraces;
 var config float LinkBeamTraceInterval;
-var config bool bPlaceCopiesNearTracesOnly;
 var config bool bSinglePassTimeTravelTrace;
 // NATIVE-COPY-TRACE: test rewound cylinder copies with TraceThisActor instead of
 // moving them into place with collision on, see TimeTravelTrace
@@ -698,21 +697,15 @@ function ListPawns()
 }
 
 // Lag compensation for the NewNet weapons. Rewinds every collision copy except
-// the shooter's (traces ignore it) to Delta seconds ago and moves it into place
-// with collision on. With bPlaceCopiesNearTracesOnly, that last step is left to
-// TimeTravelTrace, for only the copies a trace can reach.
+// the shooter's (traces ignore it) to Delta seconds ago. Moving a copy into place
+// with collision on is left to TimeTravelTrace, for only the copies a trace can reach.
 function TimeTravelCopies(float Delta, Pawn Shooter)
 {
     local PawnCollisionCopy C;
 
     for(C = PCC; C != None; C = C.Next)
         if(C.CopiedPawn != Shooter)
-        {
             C.TimeTravelPawn(Delta);
-            if(!bPlaceCopiesNearTracesOnly && C.bPendingPlace
-                && !(bNativeCopyTraces && C.bNativeTrace)) // NATIVE-COPY-TRACE: traced in place
-                C.Place();
-        }
 }
 
 function UnTimeTravelCopies()
@@ -740,14 +733,11 @@ function Actor TimeTravelTrace(Actor Tracer, Pawn Shooter, out vector HitLocatio
     // copies (vehicles) still go through placement and the TraceActors passes.
     if(bNativeCopyTraces)                                                           // NATIVE-COPY-TRACE
     {                                                                               // NATIVE-COPY-TRACE
-        if(bPlaceCopiesNearTracesOnly)                                              // NATIVE-COPY-TRACE
-        {                                                                           // NATIVE-COPY-TRACE
-            Dir = End - Start;                                                      // NATIVE-COPY-TRACE
-            DirSizeSq = Dir dot Dir;                                                // NATIVE-COPY-TRACE
-        }                                                                           // NATIVE-COPY-TRACE
+        Dir = End - Start;                                                          // NATIVE-COPY-TRACE
+        DirSizeSq = Dir dot Dir;                                                    // NATIVE-COPY-TRACE
         for(C = PCC; C != None; C = C.Next)                                         // NATIVE-COPY-TRACE
         {                                                                           // NATIVE-COPY-TRACE
-            if(bPlaceCopiesNearTracesOnly && C.bPendingPlace && !C.bNativeTrace)    // NATIVE-COPY-TRACE
+            if(C.bPendingPlace && !C.bNativeTrace)                                  // NATIVE-COPY-TRACE
                 C.PlaceNear(Start, Dir, DirSizeSq);                                 // NATIVE-COPY-TRACE
             if(C.bCollideActors)                                                    // NATIVE-COPY-TRACE
                 bCopyInHash = true;                                                 // NATIVE-COPY-TRACE
@@ -825,14 +815,12 @@ function Actor TimeTravelTrace(Actor Tracer, Pawn Shooter, out vector HitLocatio
         return HitCopy;                                                             // NATIVE-COPY-TRACE
     }                                                                               // NATIVE-COPY-TRACE
 
-    if(bPlaceCopiesNearTracesOnly)
-    {
-        Dir = End - Start;
-        DirSizeSq = Dir dot Dir;
-        for(C = PCC; C != None; C = C.Next)
-            if(C.bPendingPlace)
-                C.PlaceNear(Start, Dir, DirSizeSq);
-    }
+    // Place only the rewound copies this trace can reach
+    Dir = End - Start;
+    DirSizeSq = Dir dot Dir;
+    for(C = PCC; C != None; C = C.Next)
+        if(C.bPendingPlace)
+            C.PlaceNear(Start, Dir, DirSizeSq);
 
     HitLocation = vect(0,0,0);
     HitNormal = vect(0,0,0);
@@ -2107,7 +2095,6 @@ static function FillPlayInfo (PlayInfo PlayInfo)
     PlayInfo.AddSetting("UTComp NewNet", "PawnCollisionHistoryLength", "NewNet Pawn Collision History Length (0.35)", security, weight, "Text","0;0.0:1000",,False,False);
     PlayInfo.AddSetting("UTComp NewNet", "bLimitLinkBeamTraces", "Limit Link Beam Lag-Comp Traces", security, weight, "Check");
     PlayInfo.AddSetting("UTComp NewNet", "LinkBeamTraceInterval", "Link Beam Lag-Comp Trace Interval (0.020)", security, weight, "Text","0;0.0:1.0",,False,False);
-    PlayInfo.AddSetting("UTComp NewNet", "bPlaceCopiesNearTracesOnly", "Only Place Lag-Comp Copies Near Traces", security, weight, "Check");
     PlayInfo.AddSetting("UTComp NewNet", "bSinglePassTimeTravelTrace", "Single-Pass Lag-Comp Traces", security, weight, "Check");
     PlayInfo.AddSetting("UTComp NewNet", "bNativeCopyTraces", "Native Lag-Comp Player Traces", security, weight, "Check"); // NATIVE-COPY-TRACE
     PlayInfo.AddSetting("UTComp NewNet", "bPushedFireStartGrace", "Push Grace", security, weight, "Check"); // PUSH-GRACE
@@ -2203,11 +2190,10 @@ static event string GetDescriptionText(string PropName)
         case "PawnCollisionHistoryLength": return "Seconds of position history the server keeps per player for rewinding hits. Shooters with more ping than this (0.35 = 350 ms) are only compensated up to this amount. Higher values cost a little memory and CPU per player. (default 0.35)";
         case "bLimitLinkBeamTraces": return "Between hits, the link beam reuses its last lag-compensated trace for up to the trace interval instead of tracing every server tick. Hits always get a fresh trace. (default off)";
         case "LinkBeamTraceInterval": return "Seconds between lag-compensated link beam traces between hits. Higher saves more CPU; lower keeps linking and other players' view of the beam closer to every tick. (default 0.020)";
-        case "bPlaceCopiesNearTracesOnly": return "Only moves rewound players into place (with collision on) when a lag-compensated trace passes close enough to hit them, instead of moving every player for every shot. Same hits; saves most of the per-shot engine work on busy servers. (default off)";
         case "bNativeCopyTraces": return "Tests rewound players on foot with a direct engine check instead of moving each one into place with collision on for every lag-compensated trace. Same hits; saves most of the per-shot engine work for players on foot. Vehicles are unaffected. (default on)"; // NATIVE-COPY-TRACE
         case "bSinglePassTimeTravelTrace": return "Finds lag-compensated hits with one engine trace instead of two, saving a trace per shot and per projectile catch-up step. Same hits; hit locations on rewound players can differ only in the last decimal places. (default off)";
         case "bPushedFireStartGrace": return "A shot fired just as an enemy's hit pushes you still starts where you were on your screen, instead of from where the push already moved you on the server, so trades where both shots hit register for both players. Off: such shots fire from the pushed position and often miss. Applies to shock, super shock, lightning gun, classic sniper, rockets and flak, and the link beam when Link Beam Client Aim is on. (default on)"; // PUSH-GRACE
-        case "bClientLinkBeamHits": return "Link beam damage follows the aim and position you had on your screen when each hit happened, instead of the server's slightly older copy of your view. Fixes the beam trailing strafing targets and the first hit after a flick. Off: the server aims each hit itself. (default on)"; // LINK-AIM
+        case "bClientLinkBeamHits": return "Link beam damage follows the aim and position you had on your screen when each hit happened, instead of the server's slightly older copy of your view. Fixes the beam trailing strafing targets and the first hit after a flick. Turn on Limit Link Beam Lag-Comp Traces with it: then each hit's trace replaces a tick trace, otherwise each hit costs one extra lag-compensated trace. Off: the server aims each hit itself. (default on)"; // LINK-AIM
         case "VehicleUpdateMode": return "How often players in vehicles send their controls and aim to the server. Off is stock: drivers send every frame (about 20 KB/s at 460 FPS) and passengers every second frame (about 14 KB/s). The move rate modes send at the NetMoveDelta rate, about 4-5 KB/s, and immediately whenever a fire button changes, or for drivers throttle, steering, jump or crouch, and for passengers crouch. 'Stock while firing' keeps the stock rate while a fire button is held, so held fire aims exactly as with Off. 'Move rate' keeps the lower rate while firing too, so shots fired while turning use aim up to one NetMoveDelta older. (default off)";
         case "SpectatorUpdateRate": return "How often spectators send their camera to the server while it is still: watching, following a player, or waiting for the match. Stock sends every second frame, about 13 KB/s at 460 FPS; 50, 20 and 10 per second are about 3, 1.5 and 1 KB/s. Stock already keeps only the newest of these moves, so the only effect is that the server gets the spectator's view a little later, which it only uses to pick what is in view when spectating from behind. A spectator flying the camera keeps the stock rate. (default off)";
         
@@ -2490,7 +2476,6 @@ defaultproperties
      PawnCollisionHistoryLength=0.35
      bLimitLinkBeamTraces=False
      LinkBeamTraceInterval=0.020
-     bPlaceCopiesNearTracesOnly=false
      bSinglePassTimeTravelTrace=false
      bNativeCopyTraces=True // NATIVE-COPY-TRACE
      // PUSH-GRACE

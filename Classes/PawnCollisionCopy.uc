@@ -45,8 +45,7 @@ var float MAX_HISTORY_LENGTH;
 var bool bCrouched;
 
 // Set by TimeTravelPawn: where this copy goes for the current time travel. Place
-// moves it there with collision on, either straight away or, when
-// MutUTComp.bPlaceCopiesNearTracesOnly is on, via PlaceNear once a trace can reach it.
+// moves it there with collision on, via PlaceNear once a trace can reach it.
 var bool bPendingPlace;
 var vector PendingLocation;
 var rotator PendingRotation;
@@ -55,6 +54,11 @@ var bool bPendingRotation;
 // NATIVE-COPY-TRACE: a plain cylinder (no mesh), so NativeTrace can test it where it
 // would be placed without moving it or turning its collision on. Set by SetPawn.
 var bool bNativeTrace;
+
+// MESH-CULL: a copy without cylinder collision (a vehicle's mesh) is only placed for a
+// trace that passes within this distance of its origin. Set by SetPawn from the mesh's
+// bounding sphere with a wide margin; 0 places it for every trace (the old behaviour).
+var float MeshReach;
 
 
 function PostBeginPlay()
@@ -131,6 +135,41 @@ function SetPawn(Pawn Other)
     // NATIVE-COPY-TRACE: with no mesh, the copy's primitive is the engine's plain
     // cylinder. A copy that once had a vehicle's mesh linked keeps the old path.
     bNativeTrace = bUseCylinderCollision && Mesh == None;
+
+    // MESH-CULL
+    if(bUseCylinderCollision)
+        MeshReach = 0.0;
+    else
+        SetMeshReach();
+}
+
+// MESH-CULL: the distance from this copy's origin that holds all of its collision at
+// any rotation. The mesh's bounding sphere (scaled by DrawScale) plus how far its
+// centre sits from the origin covers every rotation. Collision (a collision static mesh
+// or bone boxes) normally lies inside the visible mesh; the 1.5x margin and 64 uu cover
+// collision that reaches a little beyond it. Never less than the cylinder's reach, for
+// a copy with no mesh.
+function SetMeshReach()
+{
+    local plane S;
+    local vector Offset;
+    local EDrawType OldDrawType;
+
+    // Only a DT_Mesh actor's sphere includes the mesh's own scale and origin
+    // (MeshToWorld), which its collision uses. The copy is hidden; restore it after.
+    if(Mesh != None && DrawType != DT_Mesh)
+    {
+        OldDrawType = DrawType;
+        SetDrawType(DT_Mesh);
+        S = GetRenderBoundingSphere();
+        SetDrawType(OldDrawType);
+    }
+    else
+        S = GetRenderBoundingSphere();
+    Offset.X = S.X - Location.X;
+    Offset.Y = S.Y - Location.Y;
+    Offset.Z = S.Z - Location.Z;
+    MeshReach = FMax(1.5 * (S.W + VSize(Offset)) + 64.0, CollisionRadius + CollisionHeight + 1.0);
 }
 
 /*
@@ -303,19 +342,23 @@ function TimeTravelPawn(float dt)
     }
 }
 
-// Called by MutUTComp.TimeTravelTrace before each trace when
-// bPlaceCopiesNearTracesOnly is on. Moving a copy and turning its collision on
-// are the expensive part of time travel (zone lookups, overlap checks, touch
-// events), so only copies the trace line can reach are placed. The rest stay
-// pending for any later trace in the same shot.
+// Called by MutUTComp.TimeTravelTrace before each trace. Moving a copy and turning
+// its collision on are the expensive part of time travel (zone lookups, overlap
+// checks, touch events), so only copies the trace line can reach are placed. The
+// rest stay pending for any later trace in the same shot.
 function PlaceNear(vector Start, vector Dir, float DirSizeSq)
 {
     local vector P;
     local float T, Reach;
 
     // Lag-compensated traces are lines, which can only touch a cylinder if they
-    // pass within its bounding sphere. Mesh collision has no such bound.
+    // pass within its bounding sphere. A mesh copy uses a bound worked out from its
+    // mesh (MESH-CULL, see SetMeshReach).
     if(bUseCylinderCollision)
+        Reach = CollisionRadius + CollisionHeight + 1.0;
+    else
+        Reach = MeshReach; // MESH-CULL
+    if(Reach > 0.0)
     {
         // P = offset from the closest point on the trace to the copy
         P = PendingLocation - Start;
@@ -327,7 +370,6 @@ function PlaceNear(vector Start, vector Dir, float DirSizeSq)
             else
                 P -= Dir * (T / DirSizeSq);
         }
-        Reach = CollisionRadius + CollisionHeight + 1.0;
         if((P dot P) > Reach * Reach)
             return;
     }

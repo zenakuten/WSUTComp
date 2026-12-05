@@ -297,6 +297,13 @@ that bracket it, evaluates the X/Y/Z `InterpCurve`s at `StampDT` to get a smooth
 interpolated position, moves the proxy there (adjusting crouch collision size),
 and **enables collision** on the proxy for the duration of the trace.
 
+Current code only records that target position (`PendingLocation`). Each
+`TimeTravelTrace` then moves a proxy there with collision on (`PawnCollisionCopy.PlaceNear`)
+only if the trace line passes close enough to hit it: within the cylinder's reach for
+a player, or `MeshReach` (from the model's bounding sphere, with a 1.5x margin) for a
+vehicle. With `bNativeCopyTraces`, players on foot are never moved; they are tested in
+place with `TraceThisActor`. <!-- MESH-CULL -->
+
 **b) Two-phase trace** (`DoTimeTravelTrace`, `NewNet_ShockBeamFire.uc:263`).
 A single trace can't cleanly mix static world geometry with the rewound proxies,
 so it does two:
