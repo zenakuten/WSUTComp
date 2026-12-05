@@ -147,6 +147,7 @@ var float LastHUDSizeX;
 var float LastHUDSizeY;
 var UTComp_OVerlay Overlay;
 var UTComp_SpecVoice SpecVoice; // client: spectator voice HUD and menu, only with bSpectatorVoiceChat
+var bool bSpecVoiceWatched;     // client: spectated this map with spectator voice on (set by SpecVoice)
 var bool bVoiceChatRegistered; // client, 3374: RegisterVoiceChat() has run (see RegisterVoiceChat)
 
 
@@ -247,7 +248,7 @@ replication
 
     reliable if(Role<Role_Authority)
         BroadCastVote, BroadCastReady, ServerSetMenuColor, ServerWhitelistCheck, ServerUseWhitelist, ServerSetBehindView,
-        ServerSpecVoiceJoin, ServerSpecVoiceLeave;
+        ServerSpecVoiceJoin, ServerSpecVoiceLeave, ServerSpecVoiceTeam;
 
     unreliable if(role < Role_Authority)
         RequestStats, RequestCTFStats;
@@ -1399,6 +1400,7 @@ ignores SeePlayer, HearNoise, KilledBy, NotifyBump, HitWall, NotifyHeadVolumeCha
             if (Level.Game.bTeamGame)
                 Level.Game.ChangeTeam(self, Level.Game.PickTeam(int(GetURLOption("Team")), None), false);
             ClientBecameActivePlayer();
+            SpecVoiceTeam();
         }
         GotoState('RoundEnded');
     }
@@ -2788,9 +2790,6 @@ function RegisterVoiceChat()
 // Public, or the Team room of the team this spectator coaches
 simulated function VoiceChatRoom GetSpecVoiceRoom(bool bTeam)
 {
-    local VoiceChatRoom Room;
-    local int i;
-
     if (VoiceReplicationInfo == None)
         return None;
 
@@ -2799,7 +2798,18 @@ simulated function VoiceChatRoom GetSpecVoiceRoom(bool bTeam)
 
     if (UTCompPRI == None)
         UTCompPRI = class'UTComp_Util'.static.GetUTCompPRI(PlayerReplicationInfo);
-    if (UTCompPRI == None || UTCompPRI.CoachTeam > 1 || TeamVoiceReplicationInfo(VoiceReplicationInfo) == None)
+    if (UTCompPRI == None || UTCompPRI.CoachTeam > 1)
+        return None;
+    return GetTeamVoiceRoom(UTCompPRI.CoachTeam);
+}
+
+// The Team room of one team; None outside team games
+simulated function VoiceChatRoom GetTeamVoiceRoom(int Team)
+{
+    local VoiceChatRoom Room;
+    local int i;
+
+    if (TeamVoiceReplicationInfo(VoiceReplicationInfo) == None)
         return None;
 
     // TeamVoiceReplicationInfo makes Public, Local (unless disabled), then a Team room per team.
@@ -2807,7 +2817,7 @@ simulated function VoiceChatRoom GetSpecVoiceRoom(bool bTeam)
     for (i = 1; i < 4; i++)
     {
         Room = VoiceReplicationInfo.GetChannelAt(i);
-        if (Room != None && !Room.bLocal && Room.GetTeam() == UTCompPRI.CoachTeam)
+        if (Room != None && !Room.bLocal && Room.GetTeam() == Team)
             return Room;
     }
     return None;
@@ -2891,6 +2901,59 @@ function ServerSpecVoiceLeave(bool bTeam)
         ActiveRoom = None;
         PRI.ActiveChannel = -1;
         ClientSetActiveRoom(-1);
+    }
+}
+
+// Server, after a spectator joins the game: talk on their team's channel, which is where a player
+// who connected starts by default, instead of the Public channel spectator voice put them on.
+function SpecVoiceTeam()
+{
+    local VoiceChatRoom Room;
+    local PlayerReplicationInfo PRI;
+
+    PRI = PlayerReplicationInfo;
+    if (PRI == None || PRI.bOnlySpectator || PRI.Team == None || !SpecVoiceAllowed())
+        return;
+
+    Room = GetTeamVoiceRoom(PRI.Team.TeamIndex);
+    if (Room == None)
+        return;
+
+    Room.AddMember(PRI);
+    if (ActiveRoom != Room)
+    {
+        ActiveRoom = Room;
+        PRI.ActiveChannel = Room.ChannelIndex;
+        ClientSetActiveRoom(Room.ChannelIndex);
+    }
+}
+
+// From AutoJoinVoiceChat() below
+function ServerSpecVoiceTeam()
+{
+    SpecVoiceTeam();
+}
+
+// Client. In team games a spectator's client first auto-joins when it joins the game (its team
+// arrives then), and its Speak(LastActiveChannel) can move it back to Public, or toggle the Team
+// room off, after the server's SpecVoiceTeam(). Ask again once it's done; RPCs arrive in order.
+simulated function AutoJoinVoiceChat()
+{
+    Super.AutoJoinVoiceChat();
+    if (bSpecVoiceWatched && PlayerReplicationInfo != None && PlayerReplicationInfo.Team != None)
+        ServerSpecVoiceTeam();
+}
+
+// Client. While spectating, spectator voice keeps us on Public, and ClientGameEnded() saves that
+// as the channel to return to. A Join after the match ends (GameEnded) only takes effect next
+// map, which would then start on Public; drop it so it starts on the default channel (Team).
+function ClientBecameActivePlayer()
+{
+    Super.ClientBecameActivePlayer();
+    if (LastActiveChannel != "" && RepInfo != None && RepInfo.bSpectatorVoiceChat)
+    {
+        LastActiveChannel = "";
+        SaveConfig();
     }
 }
 
@@ -3236,6 +3299,17 @@ simulated function SetEndTimeOnly(int iTime)
 {
     OvertimeEndTime=Gamereplicationinfo.ElapsedTime;
     bInTimedOvertime=True;
+}
+
+// The scoreboard only refreshes FPHTime while it is drawn, and stops refreshing
+// it once bDisplayWinner/bDisplayLoser are set. Without this, the Time and PPH
+// columns freeze at whenever the scoreboard was last open before the match ended.
+function PlayWinMessage(bool bWinner)
+{
+    Super.PlayWinMessage(bWinner);
+
+    if(myHUD != None && ScoreBoardDeathMatch(myHUD.ScoreBoard) != None && GameReplicationInfo != None)
+        ScoreBoardDeathMatch(myHUD.ScoreBoard).FPHTime = GameReplicationInfo.ElapsedTime;
 }
 
 exec function AdminReady()
@@ -5290,12 +5364,15 @@ function EndPreMatchJoinOverride()
 
 function BecomeActivePlayer()
 {
-    local bool bOverridden;
+    local bool bOverridden, bWasSpectator;
 
+    bWasSpectator = PlayerReplicationInfo != None && PlayerReplicationInfo.bOnlySpectator;
     bOverridden = BeginPreMatchJoinOverride();
     Super.BecomeActivePlayer();
     if (bOverridden)
         EndPreMatchJoinOverride();
+    if (bWasSpectator && !PlayerReplicationInfo.bOnlySpectator)
+        SpecVoiceTeam();
 }
 
 simulated function ClientReceiveLoginMenu(string MenuClass, bool bForce)

@@ -34,6 +34,7 @@ V35
   - Fixed self-knockback failing to work after a teammate did splash damage next to your vehicle with teammate boosting disabled
   - Fix brightskin appearance for spectators
   - Fix Shock, Flak, and SSR aiming from the server instead of your client when holding fire after using the other fire mode before the refire interval (e.g. when clicking Shock alt, then holding primary before the refire time)
+  - With spectator voice chat on, a spectator who joins the game now talks on their team's voice channel instead of staying on Public, including when joining after the match ends (from the next map)
 
 V34
 - fix missing team-color material initialization for shock beams, combos, bio and flak

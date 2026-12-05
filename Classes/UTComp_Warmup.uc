@@ -537,6 +537,7 @@ function ResetTheLevel()
     local Controller C;
     local Actor A;
     local int i;
+    local GameReplicationInfo GRI;
 
     for (C=Level.ControllerList; C!=None;C=C.NextController)
     {
@@ -565,6 +566,20 @@ function ResetTheLevel()
     UNREALMPGAmeInfo(Level.Game).FindNewObjectives(None);
     level.game.startmatch();
     Deathmatch(Level.Game).RemainingTime = Deathmatch(Level.Game).Timelimit*60+1;
+
+    // Zero the match clock and every join time, as
+    // DeathMatch.MatchInProgress.BeginState does. Most gametypes get that from
+    // the Reset() above (-> PendingMatch) plus StartMatch, but
+    // ONSOnslaughtGame.Reset doesn't call Super, so ONS stays in
+    // MatchInProgress and StartMatch's GotoState to the same state skips
+    // BeginState. Clients zero their own clock in NotifyEndWarmup, so without
+    // this the server's clock (sent to later joiners) and StartTimes kept
+    // counting from warmup and the scoreboards underreported play time.
+    Deathmatch(Level.Game).ElapsedTime = 0;
+    GRI = Level.Game.GameReplicationInfo;
+    GRI.ElapsedTime = 0;
+    for (i = 0; i < GRI.PRIArray.Length; i++)
+        GRI.PRIArray[i].StartTime = 0;
 
     for (C= Level.ControllerList; C!=None; C=C.nextController)
     {
