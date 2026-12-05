@@ -36,8 +36,6 @@ V35
 V34
 - fix missing team-color material initialization for shock beams, combos, bio and flak
 - fix accessed none warning spam in lag-compensated collision copy traces
-- fix fos client owner replication so identity reporting can initialize
-- add standalone fos connection and disconnection audit logs
 
 V33
 - Fix spectators seeing/hearing incorrect damage values while observing someone shoot a power node
