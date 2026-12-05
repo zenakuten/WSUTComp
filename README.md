@@ -27,7 +27,7 @@ V35
   - Trim script calls in `BS_xPlayer.ServerMove`
   - Add "Native Lag-Comp Player Traces" server setting (default on) which checks lag-compensated shots against rewound players on foot with a direct engine check, instead of moving each one into place with collision on for every trace
   - Use native integer math for the NewNet tick stamps, and fewer script calls when sorting out what a lag-compensated trace hit
-  - Lag-compensated shots only move a rewound player's or vehicle's collision copy into place when the shot passes near it, instead of moving every copy for every shot (most of a shot's server cost on busy Onslaught servers). This replaces the "Only Place Lag-Comp Copies Near Traces" server setting, which was off by default
+  - Lag-compensated shots only move a rewound player's or vehicle's collision copy into place when the shot passes near it, instead of moving every copy for every shot. This replaces the "Only Place Lag-Comp Copies Near Traces" server setting, which was off by default
   - The Link beam skips the server's per-tick aim-assist trace when there are no bots in the game, since it only exists to warn bots
 - General
   - Remove shield overlay color on a spawned player once they fire in brightskin mode 3
