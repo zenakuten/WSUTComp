@@ -135,6 +135,9 @@ var config bool bPushedFireStartGrace; // PUSH-GRACE
 var config bool bClientLinkBeamHits; // LINK-AIM
 var config byte VehicleUpdateMode;
 var config byte SpectatorUpdateRate;
+// SPEC-CAM: per second; how often the server recomputes a spectator's camera, see
+// BS_xPlayer.SpectatorCameraInterval. 0 = stock (every tick).
+var config byte SpectatorCameraRate; // SPEC-CAM
 var config array<string> IgnoredHitSounds;
 
 var config bool bNoTeamBoosting;
@@ -1208,6 +1211,12 @@ function SpawnReplicationClass()
     RepInfo.MoveErrorAccumFixValue = MoveErrorAccumFixValue;
     RepInfo.VehicleUpdateMode = Min(VehicleUpdateMode, 2);
     RepInfo.SpectatorUpdateRate = SpectatorUpdateRate;
+    // SPEC-CAM: server only, and never on a listen server, whose own player is drawn
+    // from the same function. Set every map so an old value never lingers.
+    if (Level.NetMode == NM_DedicatedServer && SpectatorCameraRate > 0)                  // SPEC-CAM
+        class'BS_xPlayer'.default.SpectatorCameraInterval = 1.0 / SpectatorCameraRate;    // SPEC-CAM
+    else                                                                                  // SPEC-CAM
+        class'BS_xPlayer'.default.SpectatorCameraInterval = 0;                            // SPEC-CAM
     RepInfo.SlopeClearance = FClamp(SlopeClearance, 0.0, 1.0);
 
     RepInfo.bLimitTaunts = bLimitTaunts;
@@ -2101,6 +2110,7 @@ static function FillPlayInfo (PlayInfo PlayInfo)
     PlayInfo.AddSetting("UTComp NewNet", "bClientLinkBeamHits", "Link Beam Client Aim", security, weight, "Check"); // LINK-AIM
     PlayInfo.AddSetting("UTComp NewNet", "VehicleUpdateMode", "Vehicle Update Rate", security, weight, "Select", "0;Off (stock);1;Move rate, stock while firing;2;Move rate");
     PlayInfo.AddSetting("UTComp NewNet", "SpectatorUpdateRate", "Spectator Update Rate", security, weight, "Select", "0;Off (stock);50;50 per second;20;20 per second;10;10 per second");
+    PlayInfo.AddSetting("UTComp NewNet", "SpectatorCameraRate", "Spectator Camera Rate", security, weight, "Select", "0;Off (stock);20;20 per second;10;10 per second"); // SPEC-CAM
     PlayInfo.AddSetting("UTComp NewNet", "MinNetSpeed", "Minimum NetSpeed for Clients",255, weight, "Text","0;0:100000000",);
     PlayInfo.AddSetting("UTComp NewNet", "MaxNetSpeed", "Maximum NetSpeed for Clients",255, weight, "Text","0;0:100000000",);
 
@@ -2196,6 +2206,7 @@ static event string GetDescriptionText(string PropName)
         case "bClientLinkBeamHits": return "Link beam damage follows the aim and position you had on your screen when each hit happened, instead of the server's slightly older copy of your view. Fixes the beam trailing strafing targets and the first hit after a flick. Turn on Limit Link Beam Lag-Comp Traces with it: then each hit's trace replaces a tick trace, otherwise each hit costs one extra lag-compensated trace. Off: the server aims each hit itself. (default on)"; // LINK-AIM
         case "VehicleUpdateMode": return "How often players in vehicles send their controls and aim to the server. Off is stock: drivers send every frame (about 20 KB/s at 460 FPS) and passengers every second frame (about 14 KB/s). The move rate modes send at the NetMoveDelta rate, about 4-5 KB/s, and immediately whenever a fire button changes, or for drivers throttle, steering, jump or crouch, and for passengers crouch. 'Stock while firing' keeps the stock rate while a fire button is held, so held fire aims exactly as with Off. 'Move rate' keeps the lower rate while firing too, so shots fired while turning use aim up to one NetMoveDelta older. (default off)";
         case "SpectatorUpdateRate": return "How often spectators send their camera to the server while it is still: watching, following a player, or waiting for the match. Stock sends every second frame, about 13 KB/s at 460 FPS; 50, 20 and 10 per second are about 3, 1.5 and 1 KB/s. Stock already keeps only the newest of these moves, so the only effect is that the server gets the spectator's view a little later, which it only uses to pick what is in view when spectating from behind. A spectator flying the camera keeps the stock rate. (default off)";
+        case "SpectatorCameraRate": return "How often the server works out the camera of each spectator, and of each dead player waiting to respawn, when they watch a player or vehicle. The server only uses it to pick what to send them; their screen is drawn from their own camera either way. Stock works it out every server tick, which for a vehicle in behind view costs two collision traces; 20 or 10 per second save most of that. In between, the server moves the last camera along with the player being watched, so after the watched view turns, something that only the new camera angle reveals can show up to 1/20 or 1/10 s later for the spectator. Players who are alive see no difference. (default off)"; // SPEC-CAM
         
         case "NodeIsolateBonusPct": return "Power Node Isolate Bonus Pct (20)";
         case "VehicleHealScore": return "Vehicle Heal Score (200)";
@@ -2483,6 +2494,7 @@ defaultproperties
      bClientLinkBeamHits=true // LINK-AIM
      VehicleUpdateMode=0
      SpectatorUpdateRate=0
+     SpectatorCameraRate=0 // SPEC-CAM
      bSpectatorVoiceChat=False
      // LEAVE-LOGOUT
      bInstantLeaveLogout=True

@@ -166,6 +166,12 @@ var transient float PitchFraction, YawFraction;
 // Delete it, and everything that reads it, once pre-3374 network compatibility is dropped.
 var bool bLegacyTrig;
 
+// SPEC-CAM: dedicated server only, 1 / MutUTComp.SpectatorCameraRate, 0 = off (stock).
+// Spectators and dead players watching a view target reuse their last camera, moved
+// along with the target, for this long (see spectating.PlayerCalcView). Only ever used
+// as class'BS_xPlayer'.default, like bLegacyTrig.
+var float SpectatorCameraInterval; // SPEC-CAM
+
 // Client: what the last ServerDrive or turret move carried, for VehicleUpdateMode
 // (see PlayerDriving.PlayerMove and PlayerTurreting.TurretMoveWaits)
 var transient float LastDriveThrottle, LastDriveSteering, LastDriveRise;
@@ -2981,6 +2987,25 @@ function ServerToggleBehindView()
 
 state spectating
 {
+    // SPEC-CAM: on a dedicated server a remote spectator's camera is only used to pick
+    // what is relevant to it (ServerTickClients), but stock works it out in full every
+    // tick: for a vehicle target that's two extent traces plus a SetLocation, about
+    // 3.4 us. With SpectatorCameraInterval set, the last camera is reused for that long,
+    // moved by how far the target moved. The view target changing, or being destroyed,
+    // still recomputes at once. Off (0), the first test always fails.
+    event PlayerCalcView(out actor ViewActor, out vector CameraLocation, out rotator CameraRotation) // SPEC-CAM
+    {                                                                                       // SPEC-CAM
+        if ( Level.TimeSeconds - LastPlayerCalcView < class'BS_xPlayer'.default.SpectatorCameraInterval // SPEC-CAM
+            && CalcViewActor == ViewTarget && CalcViewActor != None && !CalcViewActor.bDeleteMe ) // SPEC-CAM
+        {                                                                                   // SPEC-CAM
+            ViewActor = CalcViewActor;                                                      // SPEC-CAM
+            CameraLocation = CalcViewLocation + (CalcViewActor.Location - CalcViewActorLocation); // SPEC-CAM
+            CameraRotation = CalcViewRotation;                                              // SPEC-CAM
+            return;                                                                         // SPEC-CAM
+        }                                                                                   // SPEC-CAM
+        Global.PlayerCalcView(ViewActor, CameraLocation, CameraRotation);                   // SPEC-CAM
+    }                                                                                       // SPEC-CAM
+
     function BeginState()
     {
         if ( Pawn != None )
@@ -4097,8 +4122,68 @@ function ClientRestart(Pawn NewPawn)
         VehicleSnap.PawnChanged(Pawn);
 }
 
+// SPEC-CAM: a dead player watches its own body (or whoever the game shows) exactly like
+// a spectator, so the server reuses its camera the same way; see spectating.PlayerCalcView.
+state Dead                                                                                  // SPEC-CAM
+{                                                                                           // SPEC-CAM
+    event PlayerCalcView(out actor ViewActor, out vector CameraLocation, out rotator CameraRotation) // SPEC-CAM
+    {                                                                                       // SPEC-CAM
+        if ( Level.TimeSeconds - LastPlayerCalcView < class'BS_xPlayer'.default.SpectatorCameraInterval // SPEC-CAM
+            && CalcViewActor == ViewTarget && CalcViewActor != None && !CalcViewActor.bDeleteMe ) // SPEC-CAM
+        {                                                                                   // SPEC-CAM
+            ViewActor = CalcViewActor;                                                      // SPEC-CAM
+            CameraLocation = CalcViewLocation + (CalcViewActor.Location - CalcViewActorLocation); // SPEC-CAM
+            CameraRotation = CalcViewRotation;                                              // SPEC-CAM
+            return;                                                                         // SPEC-CAM
+        }                                                                                   // SPEC-CAM
+        Global.PlayerCalcView(ViewActor, CameraLocation, CameraRotation);                   // SPEC-CAM
+    }                                                                                       // SPEC-CAM
+}                                                                                           // SPEC-CAM
+
 state PlayerWalking
 {
+    // Stock PlayerController.PlayerCalcView for the first-person view of our own pawn,
+    // written out in place: the same-tick cache, then CalcFirstPersonView and CacheCalcView,
+    // in stock order. The server calls this for every client every tick (relevancy), and
+    // stock spends four script calls on it. UTComp_xPawn.SpecialCalcView returns false
+    // in first person without side effects, so it is skipped for it; any other special
+    // pawn, behind view, ambient shake and the ViewTarget repair go to stock.
+    // A zero ShakeOffset adds only zeros in stock, so the axes are skipped then.
+    event PlayerCalcView(out actor ViewActor, out vector CameraLocation, out rotator CameraRotation)
+    {
+        local vector X, Y, Z;
+
+        if ( LastPlayerCalcView == Level.TimeSeconds && CalcViewActor != None && CalcViewActor.Location == CalcViewActorLocation )
+        {
+            ViewActor = CalcViewActor;
+            CameraLocation = CalcViewLocation;
+            CameraRotation = CalcViewRotation;
+            return;
+        }
+
+        if ( bBehindView || Pawn == None || ViewTarget != Pawn || Pawn.bDeleteMe || bEnableAmbientShake
+            || (Pawn.bSpecialCalcView && UTComp_xPawn(Pawn) == None) )
+        {
+            Global.PlayerCalcView(ViewActor, CameraLocation, CameraRotation);
+            return;
+        }
+
+        ViewActor = Pawn;
+        CameraRotation = Normalize(Rotation + ShakeRot);
+        CameraLocation = Pawn.Location + Pawn.EyePosition() + Pawn.WalkBob;
+        if (ShakeOffset != vect(0,0,0))
+        {
+            GetAxes(Rotation, X, Y, Z);
+            CameraLocation = CameraLocation + ShakeOffset.X * X + ShakeOffset.Y * Y + ShakeOffset.Z * Z;
+        }
+
+        CalcViewActor = ViewActor;
+        CalcViewActorLocation = ViewActor.Location;
+        CalcViewLocation = CameraLocation;
+        CalcViewRotation = CameraRotation;
+        LastPlayerCalcView = Level.TimeSeconds;
+    }
+
     // Multi-dodge bookkeeping, in the one place both sides of the connection execute.
     //
     // This used to sit in PlayerTick, and that is why dodge landings stuttered online.
@@ -4706,9 +4791,33 @@ ignores SeePlayer, HearNoise, Bump;
     // traces along it and then hits exactly what is on screen. Only vehicle states
     // need this, and the server calls it for every client every tick to work out
     // relevancy, so it is kept out of the global state and inlined.
+    //
+    // The first two branches are stock PlayerController.PlayerCalcView's same-tick cache
+    // and its Pawn.SpecialCalcView branch with CacheCalcView, written out in place; every
+    // other case goes to stock. On the server the gun aim (ONSVehicle/ONSWeapon native
+    // tick) and relevancy both call this every tick, so half the calls are cache hits that
+    // would otherwise pay for two script frames to copy three values. If SpecialCalcView
+    // returns false, stock calls it once more; Vehicle's version has no side effects then.
     event PlayerCalcView(out actor ViewActor, out vector CameraLocation, out rotator CameraRotation)
     {
-        Global.PlayerCalcView(ViewActor, CameraLocation, CameraRotation);
+        if ( LastPlayerCalcView == Level.TimeSeconds && CalcViewActor != None && CalcViewActor.Location == CalcViewActorLocation )
+        {
+            ViewActor = CalcViewActor;
+            CameraLocation = CalcViewLocation;
+            CameraRotation = CalcViewRotation;
+        }
+        else if ( Pawn != None && Pawn.bSpecialCalcView && ViewTarget == Pawn
+            && Pawn.SpecialCalcView(ViewActor, CameraLocation, CameraRotation) )
+        {
+            CalcViewActor = ViewActor;
+            if (ViewActor != None)
+                CalcViewActorLocation = ViewActor.Location;
+            CalcViewLocation = CameraLocation;
+            CalcViewRotation = CameraRotation;
+            LastPlayerCalcView = Level.TimeSeconds;
+        }
+        else
+            Global.PlayerCalcView(ViewActor, CameraLocation, CameraRotation);
         if (class'BS_xPlayer'.default.bLegacyTrig)
         {
             CameraRotation.Pitch = (CameraRotation.Pitch + 3) & ~3;
@@ -4826,7 +4935,24 @@ ignores SeePlayer, HearNoise, Bump;
     // See PlayerTurreting.PlayerCalcView
     event PlayerCalcView(out actor ViewActor, out vector CameraLocation, out rotator CameraRotation)
     {
-        Global.PlayerCalcView(ViewActor, CameraLocation, CameraRotation);
+        if ( LastPlayerCalcView == Level.TimeSeconds && CalcViewActor != None && CalcViewActor.Location == CalcViewActorLocation )
+        {
+            ViewActor = CalcViewActor;
+            CameraLocation = CalcViewLocation;
+            CameraRotation = CalcViewRotation;
+        }
+        else if ( Pawn != None && Pawn.bSpecialCalcView && ViewTarget == Pawn
+            && Pawn.SpecialCalcView(ViewActor, CameraLocation, CameraRotation) )
+        {
+            CalcViewActor = ViewActor;
+            if (ViewActor != None)
+                CalcViewActorLocation = ViewActor.Location;
+            CalcViewLocation = CameraLocation;
+            CalcViewRotation = CameraRotation;
+            LastPlayerCalcView = Level.TimeSeconds;
+        }
+        else
+            Global.PlayerCalcView(ViewActor, CameraLocation, CameraRotation);
         if (class'BS_xPlayer'.default.bLegacyTrig)
         {
             CameraRotation.Pitch = (CameraRotation.Pitch + 3) & ~3;
