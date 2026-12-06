@@ -4212,9 +4212,9 @@ state PlayerWalking
     // The stock part is the two Super levels written out in place, saving two script calls
     // per move on server and client: UnrealPlayer.PlayerWalking.ProcessMove, then
     // PlayerController.PlayerWalking.ProcessMove, in their exact order. Differences that
-    // give the same result: unused locals dropped, and Pawn.ShouldCrouch() only called
-    // when it would change bWantsToCrouch (it does nothing otherwise; the only overrides,
-    // on warheads, are empty).
+    // give the same result: unused locals dropped, and Pawn.ShouldCrouch() and
+    // Pawn.SetViewPitch() only called when they would change a value (they do nothing
+    // else; the only ShouldCrouch overrides, on warheads, are empty).
     function ProcessMove(float DeltaTime, vector NewAccel, eDoubleClickDir DoubleClickMove, rotator DeltaRot)
     {
         local UTComp_xPawn MDPawn;
@@ -4238,7 +4238,12 @@ state PlayerWalking
         else if ( bPressedJump )
             Pawn.DoJump(bUpdating);
 
-        Pawn.SetViewPitch(Rotation.Pitch);
+        // Native SetViewPitch only stores (Pitch & 65535) >> 8 in the const byte ViewPitch
+        // (UnPawn.cpp:139), but as a non-final native each call is a name lookup plus
+        // CallFunction. The pitch leaves its 256-unit step far less often than this runs,
+        // so it's only called when the stored value would change (nothing overrides it).
+        if ( Pawn.ViewPitch != ((Rotation.Pitch & 65535) >> 8) )
+            Pawn.SetViewPitch(Rotation.Pitch);
 
         if ( Pawn.Physics != PHYS_Falling )
         {
