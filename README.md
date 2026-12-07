@@ -37,7 +37,7 @@ V35
   - Fixed self-knockback failing to work after a teammate did splash damage next to your vehicle with teammate boosting disabled
   - Fix brightskin appearance for spectators
   - Fix Shock, Flak, and SSR aiming from the server instead of your client when holding fire after using the other fire mode before the refire interval (e.g. when clicking Shock alt, then holding primary before the refire time)
-  - Spectator voice chat: make spectators default to the Team channel when you become an active player
+  - Spectator voice chat: make spectators default to the Team channel instead of staying on Public when they become active players
   - Hitsounds: add "Hit Mismatch Sound" checkbox (default off) that plays a sound if the client and server disagree on a shot (fully-compensated weapons only)
 
 V34

@@ -321,7 +321,7 @@ defaultproperties
     ch_Berserk=wsCheckBox'UTComp_Menu_Miscellaneous.BerserkCheck'
 
     Begin Object Class=GUILabel Name=GenericLabel
-        Caption="Generic UT2004 Settings"
+        Caption="General UT2004 Settings"
         TextColor=(B=255,G=255,R=0)
         WinWidth=1.000000
         WinHeight=0.060000
