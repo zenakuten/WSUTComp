@@ -50,7 +50,10 @@ function int NetDamage( int OriginalDamage, int Damage, pawn injured, pawn insti
         }
 
         if(BS_xPlayer(instigatedBy.Controller) != None)
+        {
             BS_xPlayer(InstigatedBy.Controller).ServerReceiveHit(DamageType, Damage, Injured, instigatedBy);
+            BS_xPlayer(InstigatedBy.Controller).bHitCounted = true; // see BS_xPlayer.CheckHitMismatch
+        }
     }
     if(Injured!=None && Injured.Controller!=None && BS_xPlayer(Injured.Controller)!=None)
     {

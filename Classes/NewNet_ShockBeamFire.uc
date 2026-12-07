@@ -67,6 +67,7 @@ function DoTrace(Vector Start, Rotator Dir)
 	local float f;
     local bool bPredicted;
     local UTComp_ShockProjectile Ball;
+    local BS_xPlayer MismatchPC;
 
 //	local vector ShockLoc;
 
@@ -79,6 +80,14 @@ function DoTrace(Vector Start, Rotator Dir)
     // COMBO-BLAST: one shot's worth
     bPredicted = bPredictedCombo;
     bPredictedCombo = false;
+
+    // Hit Mismatch Sound: the first segment is compared with the client's own trace
+    if(bFirstGo)
+    {
+        MismatchPC = BS_xPlayer(Instigator.Controller);
+        if(MismatchPC != None)
+            MismatchPC.bHitCounted = false;
+    }
 
 	MaxRange();
 
@@ -231,6 +240,14 @@ function DoTrace(Vector Start, Rotator Dir)
             HitLocation = End;
             HitNormal = Vect(0,0,0);
 			WeaponAttachment(Weapon.ThirdPersonActor).UpdateHit(Other,PawnHitLocation,HitNormal);
+        }
+
+        // Hit Mismatch Sound: a shield reflect is left out, the client's trace doesn't test it
+        if(MismatchPC != None)
+        {
+            if(!bDoReflect)
+                MismatchPC.CheckHitMismatch(bBelievesHit, BelievedHitActor, Other);
+            MismatchPC = None;
         }
 
         SpawnBeamEffect(Start, Dir, HitLocation, HitNormal, ReflectNum);

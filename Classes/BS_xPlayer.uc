@@ -212,6 +212,10 @@ var int HitDamage;
 var bool bHitContact;
 var Actor HitDamageActor;
 
+// Server: set by UTComp_GameRules.NetDamage when damage this player dealt registered. The
+// beam weapons clear it before a shot's first hit and read it after, see CheckHitMismatch.
+var transient bool bHitCounted;
+
 //used by hud menu
 var EmoticonsReplicationInfo EmoteInfo;
 
@@ -239,7 +243,7 @@ replication
 {
     unreliable if(Role==Role_Authority)
         ReceiveHit, ReceiveHitSound, DamageIndicatorHit, ClientGroupDamageSound, 
-        ClientDelayedSound, ClientReceiveAward, ClientHeadshotted, EmoteInfo;
+        ClientDelayedSound, ClientReceiveAward, ClientHeadshotted, EmoteInfo, ClientHitMismatch;
 
     reliable if (Role==Role_Authority)
         StartDemo, NotifyEndWarmup, SetClockTime, NotifyRestartMap, SetClockTimeOnly, SetEndTimeOnly, 
@@ -1604,6 +1608,52 @@ simulated function ReceiveHitSound(int Damage, byte iTeam)
         PlayEnemyHitSound(Damage);
     else if (iTeam==2)
         PlayTeammateHitSound(Damage);
+}
+
+// Server, after the first hit of a shot whose client sent what its own trace hit (shock
+// beam, super shock, lightning gun, classic sniper, and link beam hits from a client with
+// Hit Mismatch Sound on). bHitCounted was cleared before that hit. Tells the client when it
+// saw an enemy hit that didn't count, or a miss that damaged an enemy. Hitting a different
+// enemy than the client saw is not a mismatch: a hit sound still plays. Neither is a hit on
+// an enemy already dead on the server (Pawn.Died sets Health <= 0), e.g. killed by someone
+// else just before: the client couldn't know yet.
+function CheckHitMismatch(bool bBelievesHit, Actor BelievedHitActor, Actor Other)
+{
+    local Pawn P;
+
+    if(bHitCounted && IsEnemyPawn(Pawn(Other)))
+    {
+        if(!bBelievesHit)
+            ClientHitMismatch(false);
+    }
+    else if(bBelievesHit)
+    {
+        P = Pawn(BelievedHitActor);
+        if(IsEnemyPawn(P) && P.Health > 0)
+            ClientHitMismatch(true);
+    }
+}
+
+// The enemy test the hit sounds use (ReceiveHit)
+function bool IsEnemyPawn(Pawn P)
+{
+    return P != None && P != Pawn && (P.GetTeamNum() == 255 || P.GetTeamNum() != GetTeamNum());
+}
+
+// Client: the server and this client disagreed on a hit (see CheckHitMismatch).
+// bServerMissed: this client saw a hit the server didn't count (Denied1); otherwise this
+// client saw a miss the server hit (J_MouseOver). Only with hit sounds on, as the menu
+// shows it. SLOT_None, so it doesn't cut off a hit sound that arrives with it.
+simulated function ClientHitMismatch(bool bServerMissed)
+{
+    if(Settings == None || !Settings.bHitMismatchSound || !Settings.bEnableHitSounds
+        || ViewTarget == None || (RepInfo != None && RepInfo.EnableHitSoundsMode == 0))
+        return;
+
+    if(bServerMissed)
+        ViewTarget.PlaySound(sound'MenuSounds.Denied1', SLOT_None, Settings.HitSoundVolume);
+    else
+        ViewTarget.PlaySound(sound'MenuSounds.J_MouseOver', SLOT_None, Settings.HitSoundVolume);
 }
 
 simulated function RegisterSelfHit(class<DamageType> DamageType, int Damage)

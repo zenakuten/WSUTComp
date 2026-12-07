@@ -227,6 +227,13 @@ Plays a sound when your shots land, giving you audio feedback on hits.
 - **Team Sound** - the sound played when you hit a teammate.
 - **Play sound when you are headshotted** - plays a distinct sound when *you* take a
   headshot.
+- **Hit Mismatch Sound** (off by default, needs hitsounds on) - plays a short sound when
+  the server and your client disagree on a hit: a "denied" sound when your screen showed a
+  hit on an enemy that didn't count, and a click when your screen showed a miss that
+  damaged one. Covers the shock beam, super shock, lightning gun, classic sniper and link
+  beam, with enhanced netcode on. Hitting a different enemy than your screen showed, or an
+  enemy already dead on the server, doesn't count as a disagreement. Uses the hitsound
+  volume.
 
 ---
 

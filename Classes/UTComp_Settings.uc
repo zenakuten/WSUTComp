@@ -112,6 +112,10 @@ var config byte VehicleSnapMode;
 // as your beam hits your own ball, instead of one round trip later from the server
 var config bool bInstantComboBlast;
 
+// Hit Mismatch Sound: play a sound when the server and this client disagree on a hit
+// (shock beam, super shock, lightning gun, classic sniper, link beam), see BS_xPlayer.CheckHitMismatch
+var config bool bHitMismatchSound;
+
 var UTComp_Settings instance;
 
 function Save()
@@ -204,6 +208,7 @@ defaultproperties
     MouseDPI=800
     VehicleSnapMode=0
     bInstantComboBlast=true
+    bHitMismatchSound=false
 
     instance=none
 }

@@ -92,9 +92,12 @@ simulated event NewNet_ClientStartFire(int Mode)
 // hit with the aim and eye position this client has now and its clock stamp.
 simulated function NewNet_SendBeamHit()
 {
-    local vector Start;
+    local vector Start, X, HL, HN;
     local ReplicatedVector V;
     local Controller C;
+    local BS_xPlayer BSP;
+    local Actor A;
+    local bool bCheckHit;
 
     C = Pawn(Owner).Controller;
     Start = Pawn(Owner).Location + Pawn(Owner).EyePosition();
@@ -106,11 +109,28 @@ simulated function NewNet_SendBeamHit()
         foreach DynamicActors(class'TimeStamp_Pawn', T)
              break;
 
+    // Hit Mismatch Sound: also send the pawn or vehicle this client's own trace along the
+    // beam hits (None for a miss), for the server to compare (NewNet_LinkFire.ClientBeamHit).
+    // Traced as the server does: from the eye plus the collision radius, along the aim.
+    BSP = BS_xPlayer(C);
+    if(BSP != None && BSP.Settings != None && BSP.Settings.bHitMismatchSound)
+    {
+        bCheckHit = true;
+        if(BSP.bBehindView)
+            X = Vector(BSP.Adjust3pAim(Start));
+        else
+            X = Vector(class'BS_xPlayer'.static.AlignToView(C.Rotation));
+        Start += X * Pawn(Owner).CollisionRadius;
+        A = Trace(HL, HN, Start + (NewNet_LinkFire(FireMode[1]).default.TraceRange + Links*250) * X, Start, true);
+        if(A != None && !(A.IsA('xPawn') || A.IsA('Vehicle')))
+            A = None;
+    }
+
     // Aligned to the angle the camera is drawn at (see BS_xPlayer.AlignToView);
     // yaw in the low 16 bits, pitch in the high 16
     NewNet_ServerBeamHit(T.TimeStamp, T.DT,
         (class'BS_xPlayer'.static.AlignAngle(C.Rotation.Yaw) & 65535)
-        | (class'BS_xPlayer'.static.AlignAngle(C.Rotation.Pitch) << 16), V);
+        | (class'BS_xPlayer'.static.AlignAngle(C.Rotation.Pitch) << 16), V, bCheckHit, A);
 }
 
 // bClientHits (LINK-AIM): the client will send each beam hit itself (NewNet_ServerBeamHit)
@@ -146,7 +166,8 @@ function NewNet_ServerStartFire(byte Mode, byte ClientTimeStamp, float DT, optio
 
 // LINK-AIM: one link beam hit, sent by its client with the aim and eye position it had
 // and its clock stamp. The server rewinds by this hit's own lag and traces along that aim.
-function NewNet_ServerBeamHit(byte ClientTimeStamp, float DT, int Aim, ReplicatedVector V)
+// bCheckHit/HitActor: Hit Mismatch Sound, what the client's own trace hit (see NewNet_SendBeamHit)
+function NewNet_ServerBeamHit(byte ClientTimeStamp, float DT, int Aim, ReplicatedVector V, optional bool bCheckHit, optional Actor HitActor)
 {
     local NewNet_LinkFire LF;
     local rotator R;
@@ -162,7 +183,7 @@ function NewNet_ServerBeamHit(byte ClientTimeStamp, float DT, int Aim, Replicate
     Start.X = V.X;
     Start.Y = V.Y;
     Start.Z = V.Z;
-    LF.ClientBeamHit(M.ClientTimeStamp - M.GetStamp(ClientTimeStamp) - DT + 0.5*M.AverDT, R, Start);
+    LF.ClientBeamHit(M.ClientTimeStamp - M.GetStamp(ClientTimeStamp) - DT + 0.5*M.AverDT, R, Start, bCheckHit, HitActor);
 }
 
 

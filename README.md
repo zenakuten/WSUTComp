@@ -13,8 +13,8 @@ V35
 - Netcode
   - Add handling for unregistered shots caused by knockback not yet reaching your client
     - Add "Push Grace" server setting (default on) when firing fully-compensated weapons (anything except Assault Rifle, Bio, Link plasma, Minigun; the Link beam is included when "Link Beam Client Aim" is on)
-  - Add "Link Beam Client Aim" server setting (default on): each Link beam hit follows the aim and position you had on your screen, so the beam no longer trails strafing targets and the first hit after a flick lands where you aimed
-  - Your own Link beam now appears the moment you press fire and disappears the moment you release, instead of about one ping late at both ends (quick taps showed no beam at all)
+  - Add "Link Beam Client Aim" server setting (default on): each Link beam hit follows the aim and position you had on your screen; it is now fully-compensated
+  - Your own Link beam now appears the moment you press fire and disappears the moment you release, instead of having to wait a RTT (quick taps showed no beam at all)
   - Add "Vehicle Snap" client setting under Misc tab which disables smoothing for vehicles, which reduces some delay in vehicle positions at the cost of unsmooth vehicle movement
   - The Shock combo is now entirely client-side as a setting in the UTComp menu (default on)
   - Immediately hide your own shock ball after completing a combo if you disable client combo above (the shock ball continued to fly even after the combo completed and got worse with higher ping)
@@ -27,14 +27,15 @@ V35
   - Trim script calls in `BS_xPlayer.ServerMove`
   - Add "Native Lag-Comp Player Traces" server setting (default on) which checks lag-compensated shots against rewound players on foot with a direct engine check, instead of moving each one into place with collision on for every trace
   - Use native integer math for the NewNet tick stamps, and fewer script calls when sorting out what a lag-compensated trace hit
-  - Lag-compensated shots only move a rewound player's or vehicle's collision copy into place when the shot passes near it, instead of moving every copy for every shot. This replaces the "Only Place Lag-Comp Copies Near Traces" server setting, which was off by default
+  - Lag-compensated shots only move a rewound player's or vehicle's collision copy into place when the shot passes near it, instead of moving every copy for every shot (most of a shot's server cost on busy Onslaught servers). This replaces the "Only Place Lag-Comp Copies Near Traces" server setting, which was off by default
   - The Link beam skips the server's per-tick aim-assist trace when there are no bots in the game, since it only exists to warn bots
 - General
   - Remove shield overlay color on a spawned player once they fire in brightskin mode 3
   - Fixed self-knockback failing to work after a teammate did splash damage next to your vehicle with teammate boosting disabled
   - Fix brightskin appearance for spectators
   - Fix Shock, Flak, and SSR aiming from the server instead of your client when holding fire after using the other fire mode before the refire interval (e.g. when clicking Shock alt, then holding primary before the refire time)
-  - With spectator voice chat on, a spectator who joins the game now talks on their team's voice channel instead of staying on Public, including when joining after the match ends (from the next map)
+  - Spectator voice chat: make spectators default to the Team channel when you become an active player
+  - Hitsounds: add "Hit Mismatch Sound" checkbox (default off) that plays a sound if the client and server disagree on a shot (fully-compensated weapons only)
 
 V34
 - fix missing team-color material initialization for shock beams, combos, bio and flak

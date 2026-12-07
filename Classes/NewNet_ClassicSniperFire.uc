@@ -97,11 +97,20 @@ function DoTrace(Vector Start, Rotator Dir)
     local Pawn HeadShotPawn;
     local vector PawnHitLocation, AltHitLocation, AltHitNormal, AltPawnHitLocation;
     local float f;
+    local BS_xPlayer MismatchPC;
 
     if(!bUseEnhancedNetCode)
     {
         super.DoTrace(Start,Dir);
         return;
+    }
+
+    // Hit Mismatch Sound: the shot is compared with the client's own trace
+    if(bFirstGo)
+    {
+        MismatchPC = BS_xPlayer(Instigator.Controller);
+        if(MismatchPC != None)
+            MismatchPC.bHitCounted = false;
     }
 
     Weapon.GetViewAxes(X, Y, Z);
@@ -196,6 +205,9 @@ function DoTrace(Vector Start, Rotator Dir)
         HitLocation = End;
         HitNormal = Normal(Start - End);
     }
+
+    if(MismatchPC != None)
+        MismatchPC.CheckHitMismatch(bBelievesHit, BelievedHitActor, Other);
 
     if ( (HitNormal != Vect(0,0,0)) && (HitScanBlockingVolume(Other) == None) )
     {

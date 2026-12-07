@@ -505,16 +505,26 @@ function HealLinkedVehicle(UTComp_LinkGun LinkGun, Vehicle LinkedVehicle)
 // LINK-AIM: server, one hit a client sent (NewNet_LinkGun.NewNet_ServerBeamHit). Does what
 // a bDoHit tick does, but traced along the aim and from the eye position the client had,
 // rewound by this hit's own lag. Linking and the beam's look stay with ModeTick.
-function ClientBeamHit(float ClientPingDT, rotator R, vector V)
+// bCheckHit/ClientHitActor: Hit Mismatch Sound, what the client's own trace hit (None for a
+// miss), compared with this hit. Not while linked: the beam then ends at the linked pawn.
+function ClientBeamHit(float ClientPingDT, rotator R, vector V, optional bool bCheckHit, optional Actor ClientHitActor)
 {
     local UTComp_LinkGun LinkGun;
     local vector X, Y, Z, StartTrace, EndTrace, HitLocation, HitNormal, PawnHitLocation;
     local Actor Other;
     local bool bIsHealingObjective;
+    local BS_xPlayer MismatchPC;
 
     LinkGun = UTComp_LinkGun(Weapon);
     if(!myHasAmmo(LinkGun))
         return;
+
+    if(bCheckHit && LockedPawn == None)
+    {
+        MismatchPC = BS_xPlayer(Instigator.Controller);
+        if(MismatchPC != None)
+            MismatchPC.bHitCounted = false;
+    }
 
     AcceptedHits++;
     PingDT = ClientPingDT; // the beam's other traces use the newest lag too
@@ -568,6 +578,8 @@ function ClientBeamHit(float ClientPingDT, rotator R, vector V)
 
     if ( Other != None && Other != Instigator && !IsLinkable(Other) )
         bIsHealingObjective = DoBeamDamage(LinkGun, Other, HitLocation, PawnHitLocation, X);
+    if(MismatchPC != None)
+        MismatchPC.CheckHitMismatch(ClientHitActor != None, ClientHitActor, Other);
     if ( Vehicle(LockedPawn) != None )
         HealLinkedVehicle(LinkGun, Vehicle(LockedPawn));
     LinkGun.Linking = (LockedPawn != None) || bIsHealingObjective;
