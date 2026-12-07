@@ -22,7 +22,7 @@ var int AcceptedHits;    // hits done since the press: the client's, and the ser
 var float BeamTokens;    // hit allowance, refilled at the fire rate, see TakeBeamToken
 var float BeamTokenTime;
 
-// LINK-BEAM-LOCAL: client, the server's hidden copy of the local player's beam, whose
+// Client: the server's hidden copy of the local player's beam, whose
 // link state the local beam (Beam) shows, see UpdateLocalBeam
 var NewNet_LinkBeamEffect ServerBeam;
 
@@ -43,7 +43,7 @@ simulated function ModeTick(float dt)
 
     if(!bUseEnhancedNetCode || Instigator.Role < Role_Authority)
     {
-        if(bIsFiring && Instigator.Role < ROLE_Authority) // LINK-BEAM-LOCAL
+        if(bIsFiring && Instigator.Role < ROLE_Authority) // our own beam, drawn locally
             UpdateLocalBeam();
         super.ModeTick(dt);
         return;
@@ -191,7 +191,7 @@ simulated function ModeTick(float dt)
 				// save difference
 				CurrentAimError.Yaw = CurrentAimError.Yaw - Instigator.Rotation.Yaw;
 			}
-			// AIM-NOBOTS: the full aim pass (BS_xPlayer.AdjustAim) traces and picks a
+			// The full aim pass (BS_xPlayer.AdjustAim) traces and picks a
 			// target only to warn bots and monsters of incoming fire (InstantWarnTarget);
 			// for a player it then returns CrosshairAim. With none in the game, skip to it.
 			else if ( Level.Game.NumBots == 0 && BS_xPlayer(Instigator.Controller) != None
@@ -619,7 +619,7 @@ function DoFireEffect()
     }
 }
 
-// LINK-BEAM-LOCAL: client, every frame the local player's beam is firing, before the
+// Client: every frame the local player's beam is firing, before the
 // stock client ModeTick (which aims the beam and sets its end point). Spawns the local
 // beam on the first frame and gives it the link state of the server's hidden copy once
 // that arrives. The release (StopFiring) destroys the local beam right away.
@@ -730,5 +730,5 @@ function UnTimeTravel()
 
 DefaultProperties
 {
-    BeamEffectClass=Class'NewNet_LinkBeamEffect' // LINK-BEAM-LOCAL
+    BeamEffectClass=Class'NewNet_LinkBeamEffect'
 }

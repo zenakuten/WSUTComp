@@ -26,7 +26,7 @@ V35
   - Add "Trim saved moves instead of clearing" server setting (default on) which drops only the oldest saved moves when a client reaches Max saved moves, instead of clearing them all and rubber banding at high FPS and ping
 - Optimizations
   - Trim script calls in `BS_xPlayer.ServerMove`
-  - Add "Native Lag-Comp Player Traces" server setting (default on) which checks lag-compensated shots against rewound players on foot with a direct engine check, instead of moving each one into place with collision on for every trace
+  - Lag-compensated shots check rewound players on foot with a direct engine check, instead of moving each one into place with collision on
   - Use native integer math for the NewNet tick stamps, and fewer script calls when sorting out what a lag-compensated trace hit
   - Lag-compensated shots only move a rewound player's or vehicle's collision copy into place when the shot passes near it, instead of moving every copy for every shot (most of a shot's server cost on busy Onslaught servers). This replaces the "Only Place Lag-Comp Copies Near Traces" server setting, which was off by default
   - The Link beam skips the server's per-tick aim-assist trace when there are no bots in the game, since it only exists to warn bots

@@ -51,11 +51,11 @@ var vector PendingLocation;
 var rotator PendingRotation;
 var bool bPendingRotation;
 
-// NATIVE-COPY-TRACE: a plain cylinder (no mesh), so NativeTrace can test it where it
+// A plain cylinder (no mesh), so NativeTrace can test it where it
 // would be placed without moving it or turning its collision on. Set by SetPawn.
 var bool bNativeTrace;
 
-// MESH-CULL: a copy without cylinder collision (a vehicle's mesh) is only placed for a
+// A copy without cylinder collision (a vehicle's mesh) is only placed for a
 // trace that passes within this distance of its origin. Set by SetPawn from the mesh's
 // bounding sphere with a wide margin; 0 places it for every trace (the old behaviour).
 var float MeshReach;
@@ -132,18 +132,18 @@ function SetPawn(Pawn Other)
         SetCollisionSize(CopiedPawn.CollisionRadius, CopiedPawn.CollisionHeight);
     }
 
-    // NATIVE-COPY-TRACE: with no mesh, the copy's primitive is the engine's plain
-    // cylinder. A copy that once had a vehicle's mesh linked keeps the old path.
+    // With no mesh, the copy's primitive is the engine's plain cylinder, which
+    // NativeTrace can test. A copy that once had a vehicle's mesh linked is placed instead.
     bNativeTrace = bUseCylinderCollision && Mesh == None;
 
-    // MESH-CULL
+    // How near a trace must pass before PlaceNear places this copy
     if(bUseCylinderCollision)
         MeshReach = 0.0;
     else
         SetMeshReach();
 }
 
-// MESH-CULL: the distance from this copy's origin that holds all of its collision at
+// The distance from this copy's origin that holds all of its collision at
 // any rotation. The mesh's bounding sphere (scaled by DrawScale) plus how far its
 // centre sits from the origin covers every rotation. Collision (a collision static mesh
 // or bone boxes) normally lies inside the visible mesh; the 1.5x margin and 64 uu cover
@@ -353,11 +353,11 @@ function PlaceNear(vector Start, vector Dir, float DirSizeSq)
 
     // Lag-compensated traces are lines, which can only touch a cylinder if they
     // pass within its bounding sphere. A mesh copy uses a bound worked out from its
-    // mesh (MESH-CULL, see SetMeshReach).
+    // mesh (see SetMeshReach).
     if(bUseCylinderCollision)
         Reach = CollisionRadius + CollisionHeight + 1.0;
     else
-        Reach = MeshReach; // MESH-CULL
+        Reach = MeshReach;
     if(Reach > 0.0)
     {
         // P = offset from the closest point on the trace to the copy
@@ -377,7 +377,7 @@ function PlaceNear(vector Start, vector Dir, float DirSizeSq)
     Place();
 }
 
-// NATIVE-COPY-TRACE: whether the line Start-End hits this copy where TimeTravelPawn
+// Whether the line Start-End hits this copy where TimeTravelPawn
 // rewound it (PendingLocation), without moving it. TraceThisActor tests the actor's
 // own primitive, with no collision hash and no need for bCollideActors (engine
 // UnScript.cpp execTraceThisActor), using the same cylinder test as TraceActors. A

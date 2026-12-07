@@ -122,9 +122,6 @@ var config float PawnCollisionHistoryLength;
 var config bool bLimitLinkBeamTraces;
 var config float LinkBeamTraceInterval;
 var config bool bSinglePassTimeTravelTrace;
-// NATIVE-COPY-TRACE: test rewound cylinder copies with TraceThisActor instead of
-// moving them into place with collision on, see TimeTravelTrace
-var config bool bNativeCopyTraces; // NATIVE-COPY-TRACE
 // PUSH-GRACE: keep a NewNet shot's client fire start when a push its client hadn't seen
 // yet explains the gap, see IsReasonableFireStart
 var config bool bPushedFireStartGrace; // PUSH-GRACE
@@ -725,107 +722,27 @@ function Actor TimeTravelTrace(Actor Tracer, Pawn Shooter, out vector HitLocatio
     local Actor Other;
     local vector Dir, NewEnd, CopyHitLocation, CopyHitNormal;
     local float DirSizeSq;
-    local bool bCopyInHash;    // NATIVE-COPY-TRACE
-    local vector BestNormal;   // NATIVE-COPY-TRACE
+    local bool bCopyInHash;
+    local vector BestNormal;
 
-    // NATIVE-COPY-TRACE: cylinder copies (players on foot) are never moved or given
-    // collision. After the usual passes find where the shot stops, each rewound one is
-    // tested with TraceThisActor up to that point, and the nearest hit wins. Mesh
-    // copies (vehicles) still go through placement and the TraceActors passes.
-    if(bNativeCopyTraces)                                                           // NATIVE-COPY-TRACE
-    {                                                                               // NATIVE-COPY-TRACE
-        Dir = End - Start;                                                          // NATIVE-COPY-TRACE
-        DirSizeSq = Dir dot Dir;                                                    // NATIVE-COPY-TRACE
-        for(C = PCC; C != None; C = C.Next)                                         // NATIVE-COPY-TRACE
-        {                                                                           // NATIVE-COPY-TRACE
-            if(C.bPendingPlace && !C.bNativeTrace)                                  // NATIVE-COPY-TRACE
-                C.PlaceNear(Start, Dir, DirSizeSq);                                 // NATIVE-COPY-TRACE
-            if(C.bCollideActors)                                                    // NATIVE-COPY-TRACE
-                bCopyInHash = true;                                                 // NATIVE-COPY-TRACE
-        }                                                                           // NATIVE-COPY-TRACE
-                                                                                    // NATIVE-COPY-TRACE
-        // Where the shot stops, against anything including placed mesh copies     // NATIVE-COPY-TRACE
-        HitLocation = vect(0,0,0);                                                  // NATIVE-COPY-TRACE
-        HitNormal = vect(0,0,0);                                                    // NATIVE-COPY-TRACE
-        if(bSinglePassTimeTravelTrace)                                              // NATIVE-COPY-TRACE
-        {                                                                           // NATIVE-COPY-TRACE
-            foreach Tracer.TraceActors(class'Actor', Other, HitLocation, HitNormal, End, Start) // NATIVE-COPY-TRACE
-            {                                                                       // NATIVE-COPY-TRACE
-                C = PawnCollisionCopy(Other);                                       // NATIVE-COPY-TRACE
-                if(C != None)                                                       // NATIVE-COPY-TRACE
-                {                                                                   // NATIVE-COPY-TRACE
-                    if(C.CopiedPawn != None && C.CopiedPawn != Shooter)             // NATIVE-COPY-TRACE
-                        break;                                                      // NATIVE-COPY-TRACE
-                }                                                                   // NATIVE-COPY-TRACE
-                else if(Other.bWorldGeometry || ((Other.bBlockActors || Other.bProjTarget) && !IsPredicted(Other))) // NATIVE-COPY-TRACE
-                    break;                                                          // NATIVE-COPY-TRACE
-                Other = None;                                                       // NATIVE-COPY-TRACE
-            }                                                                       // NATIVE-COPY-TRACE
-        }                                                                           // NATIVE-COPY-TRACE
-        else                                                                        // NATIVE-COPY-TRACE
-        {                                                                           // NATIVE-COPY-TRACE
-            foreach Tracer.TraceActors(class'Actor', Other, HitLocation, HitNormal, End, Start) // NATIVE-COPY-TRACE
-            {                                                                       // NATIVE-COPY-TRACE
-                if(Other.bWorldGeometry || ((Other.bBlockActors || Other.bProjTarget) && !IsPredicted(Other))) // NATIVE-COPY-TRACE
-                    break;                                                          // NATIVE-COPY-TRACE
-                Other = None;                                                       // NATIVE-COPY-TRACE
-            }                                                                       // NATIVE-COPY-TRACE
-            // Only placed mesh copies can be in the collision hash                 // NATIVE-COPY-TRACE
-            if(bCopyInHash)                                                         // NATIVE-COPY-TRACE
-            {                                                                       // NATIVE-COPY-TRACE
-                if(Other != None)                                                   // NATIVE-COPY-TRACE
-                    NewEnd = HitLocation;                                           // NATIVE-COPY-TRACE
-                else                                                                // NATIVE-COPY-TRACE
-                    NewEnd = End;                                                   // NATIVE-COPY-TRACE
-                // Class-filtered: C can be stale or None, so check it              // NATIVE-COPY-TRACE
-                foreach Tracer.TraceActors(class'PawnCollisionCopy', C, CopyHitLocation, CopyHitNormal, NewEnd, Start) // NATIVE-COPY-TRACE
-                {                                                                   // NATIVE-COPY-TRACE
-                    if(C != None && C.CopiedPawn != None && C.CopiedPawn != Shooter) // NATIVE-COPY-TRACE
-                    {                                                               // NATIVE-COPY-TRACE
-                        Other = C;                                                  // NATIVE-COPY-TRACE
-                        HitLocation = CopyHitLocation;                              // NATIVE-COPY-TRACE
-                        HitNormal = CopyHitNormal;                                  // NATIVE-COPY-TRACE
-                        break;                                                      // NATIVE-COPY-TRACE
-                    }                                                               // NATIVE-COPY-TRACE
-                }                                                                   // NATIVE-COPY-TRACE
-            }                                                                       // NATIVE-COPY-TRACE
-        }                                                                           // NATIVE-COPY-TRACE
-                                                                                    // NATIVE-COPY-TRACE
-        // Rewound cylinder copies in front of that. Each hit shortens the line,    // NATIVE-COPY-TRACE
-        // so the last one found is the nearest.                                    // NATIVE-COPY-TRACE
-        if(Other != None)                                                           // NATIVE-COPY-TRACE
-            NewEnd = HitLocation;                                                   // NATIVE-COPY-TRACE
-        else                                                                        // NATIVE-COPY-TRACE
-            NewEnd = End;                                                           // NATIVE-COPY-TRACE
-        for(C = PCC; C != None; C = C.Next)                                         // NATIVE-COPY-TRACE
-            if(C.bPendingPlace && C.bNativeTrace && C.CopiedPawn != None && C.CopiedPawn != Shooter // NATIVE-COPY-TRACE
-                && C.NativeTrace(CopyHitLocation, CopyHitNormal, Start, NewEnd))    // NATIVE-COPY-TRACE
-            {                                                                       // NATIVE-COPY-TRACE
-                HitCopy = C;                                                        // NATIVE-COPY-TRACE
-                NewEnd = CopyHitLocation;                                           // NATIVE-COPY-TRACE
-                BestNormal = CopyHitNormal;                                         // NATIVE-COPY-TRACE
-            }                                                                       // NATIVE-COPY-TRACE
-        if(HitCopy == None)                                                         // NATIVE-COPY-TRACE
-            return Other;                                                           // NATIVE-COPY-TRACE
-        // Callers map the hit onto the real pawn with CopiedPawn.Location -        // NATIVE-COPY-TRACE
-        // Location, so move just this copy there. Collision stays off, which makes // NATIVE-COPY-TRACE
-        // the move skip the hash and the encroachment check.                       // NATIVE-COPY-TRACE
-        HitCopy.SetLocation(HitCopy.PendingLocation);                               // NATIVE-COPY-TRACE
-        HitLocation = NewEnd;                                                       // NATIVE-COPY-TRACE
-        HitNormal = BestNormal;                                                     // NATIVE-COPY-TRACE
-        return HitCopy;                                                             // NATIVE-COPY-TRACE
-    }                                                                               // NATIVE-COPY-TRACE
-
-    // Place only the rewound copies this trace can reach
+    // Cylinder copies (players on foot) are never moved or given collision. After the
+    // usual passes find where the shot stops, each rewound one is tested with
+    // TraceThisActor up to that point, and the nearest hit wins. Mesh copies (vehicles)
+    // go through placement, for only those this trace passes near, and the TraceActors
+    // passes.
     Dir = End - Start;
     DirSizeSq = Dir dot Dir;
     for(C = PCC; C != None; C = C.Next)
-        if(C.bPendingPlace)
+    {
+        if(C.bPendingPlace && !C.bNativeTrace)
             C.PlaceNear(Start, Dir, DirSizeSq);
+        if(C.bCollideActors)
+            bCopyInHash = true;
+    }
 
+    // Where the shot stops, against anything including placed mesh copies
     HitLocation = vect(0,0,0);
     HitNormal = vect(0,0,0);
-
     if(bSinglePassTimeTravelTrace)
     {
         // Hits come back nearest first, so the first copy in front of anything
@@ -842,37 +759,61 @@ function Actor TimeTravelTrace(Actor Tracer, Pawn Shooter, out vector HitLocatio
                 break;
             Other = None;
         }
-        return Other;
+    }
+    else
+    {
+        // First find where the shot stops against anything that isn't lag
+        // compensated, then look for a placed copy in front of that point
+        foreach Tracer.TraceActors(class'Actor', Other, HitLocation, HitNormal, End, Start)
+        {
+            if(Other.bWorldGeometry || ((Other.bBlockActors || Other.bProjTarget) && !IsPredicted(Other)))
+                break;
+            Other = None;
+        }
+        // Only placed mesh copies can be in the collision hash
+        if(bCopyInHash)
+        {
+            if(Other != None)
+                NewEnd = HitLocation;
+            else
+                NewEnd = End;
+            // TraceActors runs this body for every hit, not just copies; for other
+            // hits C keeps its last value (None at first), so check it
+            foreach Tracer.TraceActors(class'PawnCollisionCopy', C, CopyHitLocation, CopyHitNormal, NewEnd, Start)
+            {
+                if(C != None && C.CopiedPawn != None && C.CopiedPawn != Shooter)
+                {
+                    Other = C;
+                    HitLocation = CopyHitLocation;
+                    HitNormal = CopyHitNormal;
+                    break;
+                }
+            }
+        }
     }
 
-    // First find where the shot stops against anything that isn't lag
-    // compensated, then look for a copy in front of that point
-    foreach Tracer.TraceActors(class'Actor', Other, HitLocation, HitNormal, End, Start)
-    {
-        if(Other.bWorldGeometry || ((Other.bBlockActors || Other.bProjTarget) && !IsPredicted(Other)))
-            break;
-        Other = None;
-    }
+    // Rewound cylinder copies in front of that. Each hit shortens the line,
+    // so the last one found is the nearest.
     if(Other != None)
         NewEnd = HitLocation;
     else
         NewEnd = End;
-
-    // TraceActors runs this body for every hit, not just copies; for other
-    // hits C keeps its last value (None at first), so check it
-    foreach Tracer.TraceActors(class'PawnCollisionCopy', C, CopyHitLocation, CopyHitNormal, NewEnd, Start)
-    {
-        if(C != None && C.CopiedPawn != None && C.CopiedPawn != Shooter)
+    for(C = PCC; C != None; C = C.Next)
+        if(C.bPendingPlace && C.bNativeTrace && C.CopiedPawn != None && C.CopiedPawn != Shooter
+            && C.NativeTrace(CopyHitLocation, CopyHitNormal, Start, NewEnd))
         {
             HitCopy = C;
-            break;
+            NewEnd = CopyHitLocation;
+            BestNormal = CopyHitNormal;
         }
-    }
     if(HitCopy == None)
         return Other;
-
-    HitLocation = CopyHitLocation;
-    HitNormal = CopyHitNormal;
+    // Callers map the hit onto the real pawn with CopiedPawn.Location -
+    // Location, so move just this copy there. Collision stays off, which makes
+    // the move skip the hash and the encroachment check.
+    HitCopy.SetLocation(HitCopy.PendingLocation);
+    HitLocation = NewEnd;
+    HitNormal = BestNormal;
     return HitCopy;
 }
 
@@ -2102,7 +2043,6 @@ static function FillPlayInfo (PlayInfo PlayInfo)
     PlayInfo.AddSetting("UTComp NewNet", "bLimitLinkBeamTraces", "Limit Link Beam Lag-Comp Traces", security, weight, "Check");
     PlayInfo.AddSetting("UTComp NewNet", "LinkBeamTraceInterval", "Link Beam Lag-Comp Trace Interval (0.020)", security, weight, "Text","0;0.0:1.0",,False,False);
     PlayInfo.AddSetting("UTComp NewNet", "bSinglePassTimeTravelTrace", "Single-Pass Lag-Comp Traces", security, weight, "Check");
-    PlayInfo.AddSetting("UTComp NewNet", "bNativeCopyTraces", "Native Lag-Comp Player Traces", security, weight, "Check"); // NATIVE-COPY-TRACE
     PlayInfo.AddSetting("UTComp NewNet", "bPushedFireStartGrace", "Push Grace", security, weight, "Check"); // PUSH-GRACE
     PlayInfo.AddSetting("UTComp NewNet", "bClientLinkBeamHits", "Link Beam Client Aim", security, weight, "Check"); // LINK-AIM
     PlayInfo.AddSetting("UTComp NewNet", "VehicleUpdateMode", "Vehicle Update Rate", security, weight, "Select", "0;Off (stock);1;Move rate, stock while firing;2;Move rate");
@@ -2196,7 +2136,6 @@ static event string GetDescriptionText(string PropName)
         case "PawnCollisionHistoryLength": return "Seconds of position history the server keeps per player for rewinding hits. Shooters with more ping than this (0.35 = 350 ms) are only compensated up to this amount. Higher values cost a little memory and CPU per player. (default 0.35)";
         case "bLimitLinkBeamTraces": return "Between hits, the link beam reuses its last lag-compensated trace for up to the trace interval instead of tracing every server tick. Hits always get a fresh trace. (default off)";
         case "LinkBeamTraceInterval": return "Seconds between lag-compensated link beam traces between hits. Higher saves more CPU; lower keeps linking and other players' view of the beam closer to every tick. (default 0.020)";
-        case "bNativeCopyTraces": return "Tests rewound players on foot with a direct engine check instead of moving each one into place with collision on for every lag-compensated trace. Same hits; saves most of the per-shot engine work for players on foot. Vehicles are unaffected. (default on)"; // NATIVE-COPY-TRACE
         case "bSinglePassTimeTravelTrace": return "Finds lag-compensated hits with one engine trace instead of two, saving a trace per shot and per projectile catch-up step. Same hits; hit locations on rewound players can differ only in the last decimal places. (default off)";
         case "bPushedFireStartGrace": return "A shot fired just as an enemy's hit pushes you still starts where you were on your screen, instead of from where the push already moved you on the server, so trades where both shots hit register for both players. Off: such shots fire from the pushed position and often miss. Applies to shock, super shock, lightning gun, classic sniper, rockets and flak, and the link beam when Link Beam Client Aim is on. (default on)"; // PUSH-GRACE
         case "bClientLinkBeamHits": return "Link beam damage follows the aim and position you had on your screen when each hit happened, instead of the server's slightly older copy of your view. Fixes the beam trailing strafing targets and the first hit after a flick. Turn on Limit Link Beam Lag-Comp Traces with it: then each hit's trace replaces a tick trace, otherwise each hit costs one extra lag-compensated trace. Off: the server aims each hit itself. (default on)"; // LINK-AIM
@@ -2483,7 +2422,6 @@ defaultproperties
      bLimitLinkBeamTraces=False
      LinkBeamTraceInterval=0.020
      bSinglePassTimeTravelTrace=false
-     bNativeCopyTraces=True // NATIVE-COPY-TRACE
      // PUSH-GRACE
      bPushedFireStartGrace=true
      bClientLinkBeamHits=true // LINK-AIM

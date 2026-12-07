@@ -1,4 +1,4 @@
-// LINK-BEAM-LOCAL: the NewNet link beam. Other players see it as the stock beam. On its
+// The NewNet link beam. Other players see it as the stock beam. On its
 // owner's client the server's copy arrives a round trip late and can't be removed there,
 // so it hides itself and goes idle: NewNet_LinkFire draws a local beam on that client
 // instead, from the frame fire is pressed to the frame it is released, and copies the
