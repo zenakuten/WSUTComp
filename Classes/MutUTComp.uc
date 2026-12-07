@@ -94,8 +94,6 @@ var config bool bKeepMomentumOnLanding;
 var config int MaxSavedMoves;
 // MOVE-TRIM: past MaxSavedMoves, clients free only their oldest saved moves instead of all of them
 var config bool bTrimSavedMoves; // MOVE-TRIM
-// MOVE-MERGE: clients also merge on-foot moves in the air and while walking with no input
-var config bool bMergeMoves; // MOVE-MERGE
 var config float NetMoveDelta;
 var config float MaxResponseTime;
 var config bool bMoveErrorAccumFix;
@@ -1200,7 +1198,6 @@ function SpawnReplicationClass()
 
     RepInfo.MaxSavedMoves = MaxSavedMoves;
     RepInfo.bTrimSavedMoves = bTrimSavedMoves; // MOVE-TRIM
-    RepInfo.bMergeMoves = bMergeMoves; // MOVE-MERGE
     RepInfo.bClientLinkBeamHits = bClientLinkBeamHits; // LINK-AIM
     RepInfo.NetMoveDelta = NetMoveDelta;
     RepInfo.MaxResponseTime = MaxResponseTime;
@@ -2129,7 +2126,6 @@ static function FillPlayInfo (PlayInfo PlayInfo)
     PlayInfo.AddSetting("UTComp Movement", "NetMoveDelta", "How often clients send move updates (default 0.011)", security, weight, "Text","0.011;0.001:0.022",,False,False);
     PlayInfo.AddSetting("UTComp Movement", "MaxSavedMoves", "Max saved moves for warp fix (default 300)", security, weight, "Text","300;100:750",,False,False);
     PlayInfo.AddSetting("UTComp Movement", "bTrimSavedMoves", "Trim saved moves instead of clearing", security, weight, "Check"); // MOVE-TRIM
-    PlayInfo.AddSetting("UTComp Movement", "bMergeMoves", "High FPS move merging", security, weight, "Check"); // MOVE-MERGE
     PlayInfo.AddSetting("UTComp Movement", "MaxResponseTime", "delay for client move update (default 0.125)", security, weight, "Text","0.125;0.001:0.250",,False,False);
     PlayInfo.AddSetting("UTComp Movement", "bMoveErrorAccumFix", "use move accum fix (default false)", security, weight, "Check");
     PlayInfo.AddSetting("UTComp Movement", "MoveErrorAccumFixValue", "move accum fix value (default 0.009)", security, weight, "Text", "0.009:0.001:0.018",,false, false);
@@ -2221,7 +2217,6 @@ static event string GetDescriptionText(string PropName)
         case "NetMoveDelta": return "How often clients send move updates, lower is faster (default 0.011)";
         case "MaxSavedMoves": return "Maximum saved moves for warping fix (default 300)";
         case "bTrimSavedMoves": return "When a client's move history reaches Max saved moves, only its oldest moves are dropped, so the server's next position check still finds its move and nothing snaps. Off: the whole history is cleared, and the player snaps back and forward (rubber banding) at very high FPS and ping. No difference while the history stays under the limit. (default on)"; // MOVE-TRIM
-        case "bMergeMoves": return "Fixes uneven movement at high FPS on big maps: air control that stops working along one axis, staircased air strafing, and sliding after letting go of the keys. Stock clients already merge their frames into one physics step per NetMoveDelta (about 12 ms) while running with keys held; this also merges them in the air and while stopping or standing. Players then move like an 85 FPS client in those states; the camera still updates every frame. Jumps, dodges and landings are never merged. Airborne clients also send about 83 moves a second instead of half their FPS, which saves server CPU and upload. Does not help offline or the listen server host. (default on)"; // MOVE-MERGE
         case "MaxResponseTime": return "server delay for client move update before setting position (default 0.125)";
         case "bMoveErrorAccumFix": return "use server define movement accumulation (default false)";
         case "MoveErrorAccumFixValue": return "server defined movement accumulation value (default 0.009)";
@@ -2667,8 +2662,6 @@ defaultproperties
      MaxSavedMoves=750
      // MOVE-TRIM
      bTrimSavedMoves=true
-     // MOVE-MERGE
-     bMergeMoves=true
      NetMoveDelta=0.011
      MaxResponseTime=0.125000
      bMoveErrorAccumFix=false

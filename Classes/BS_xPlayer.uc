@@ -223,7 +223,6 @@ var EmoticonsReplicationInfo EmoteInfo;
 // Modern Player from kokuei
 var int MaxSavedMoves;
 var bool bTrimSavedMoves; // MOVE-TRIM: client copy of RepInfo.bTrimSavedMoves
-var bool bMergeMoves;     // MOVE-MERGE: client copy of RepInfo.bMergeMoves
 var config float SavedMovesWarningInterval;
 var float LastSavedMovesWarning;
 var int TauntCount;
@@ -916,7 +915,6 @@ function SetMaxSavedMoves()
 	{
         MaxSavedMoves = RepInfo.MaxSavedMoves;
         bTrimSavedMoves = RepInfo.bTrimSavedMoves; // MOVE-TRIM
-        bMergeMoves = RepInfo.bMergeMoves;         // MOVE-MERGE
 		DbgLog("Set MaxSavedMoves="$MaxSavedMoves);
 	}
 }
@@ -5745,12 +5743,11 @@ function ReplicateMove
     ProcessMove(NewMove.Delta, NewMove.Acceleration, NewMove.DoubleClickMove, DeltaRot);
 
 	// see if the two moves could be combined
-	// MOVE-MERGE: the stock test, split so bMergeMoves can add cases. With it off it gives
-	// exactly the stock result: walking, keys held, both DCLICK_None, same direction.
-	// On, it adds falling moves and walking with no input. A merged move is
-	// re-simulated from the pending move's start as one step, so client and server run
-	// NetMoveDelta-sized physics steps. At high FPS, per-frame steps lose velocity changes
-	// to float rounding of Location on big maps (OldUnreal issue #392).
+	// Stock only merges walking moves with keys held. This also merges walking with no input
+	// and falling moves. A merged move is re-simulated from the pending move's start as one
+	// step, so client and server run NetMoveDelta-sized physics steps. At high FPS, per-frame
+	// steps lose velocity changes to float rounding of Location on big maps (OldUnreal issue
+	// #392): air control dies along one axis, air strafing staircases, stopping turns into a slide.
 	if ( (PendingMove != None) && (Pawn != None)
 		&& (NewMove.Delta + PendingMove.Delta < MaxResponseTime)
 		&& !PendingMove.bPressedJump && !NewMove.bPressedJump
@@ -5760,30 +5757,24 @@ function ReplicateMove
 		&& (Level.TimeDilation >= 0.9) )
 	{
 		if ( Pawn.Physics == PHYS_Walking )
-		{
-			if ( (PendingMove.SavedPhysics == PHYS_Walking)
+			bMerge = (PendingMove.SavedPhysics == PHYS_Walking)
 				&& (PendingMove.DoubleClickMove == DCLICK_None)
-				&& (NewMove.DoubleClickMove == DCLICK_None) )
-			{
-				if ( NewAccel != vect(0,0,0) )
-					bMerge = (Normal(PendingMove.Acceleration) Dot Normal(NewAccel)) > 0.99;
-				else                                                                   // MOVE-MERGE
-					bMerge = bMergeMoves && (PendingMove.Acceleration == vect(0,0,0)); // MOVE-MERGE
-			}
+				&& (NewMove.DoubleClickMove == DCLICK_None);
+		// Both moves started in the air and the pending one ended there (so no landing to
+		// replay), no double jump, and no dodge start (DCLICK_Active is the dodge's own flight)
+		else if ( Pawn.Physics == PHYS_Falling )
+			bMerge = (PendingMove.SavedPhysics == PHYS_Falling) && !NewMove.bDoubleJump
+				&& (PendingMove.DoubleClickMove == NewMove.DoubleClickMove)
+				&& ((NewMove.DoubleClickMove == DCLICK_None) || (NewMove.DoubleClickMove == DCLICK_Active));
+
+		// Same direction held, or no input in both
+		if ( bMerge )
+		{
+			if ( NewAccel != vect(0,0,0) )
+				bMerge = (Normal(PendingMove.Acceleration) Dot Normal(NewAccel)) > 0.99;
+			else
+				bMerge = (PendingMove.Acceleration == vect(0,0,0));
 		}
-		// MOVE-MERGE: both moves started in the air and the pending one ended there (so no
-		// landing to replay), no double jump, and no dodge start (DCLICK_Active is the
-		// dodge's own flight)
-		else if ( (Pawn.Physics == PHYS_Falling) && bMergeMoves                           // MOVE-MERGE
-			&& (PendingMove.SavedPhysics == PHYS_Falling) && !NewMove.bDoubleJump        // MOVE-MERGE
-			&& (PendingMove.DoubleClickMove == NewMove.DoubleClickMove)                  // MOVE-MERGE
-			&& ((NewMove.DoubleClickMove == DCLICK_None) || (NewMove.DoubleClickMove == DCLICK_Active)) ) // MOVE-MERGE
-		{                                                                                 // MOVE-MERGE
-			if ( NewAccel != vect(0,0,0) )                                                // MOVE-MERGE
-				bMerge = (Normal(PendingMove.Acceleration) Dot Normal(NewAccel)) > 0.99;  // MOVE-MERGE
-			else                                                                          // MOVE-MERGE
-				bMerge = (PendingMove.Acceleration == vect(0,0,0));                       // MOVE-MERGE
-		}                                                                                 // MOVE-MERGE
 	}
 	if ( bMerge )
 	{
@@ -7028,8 +7019,6 @@ defaultproperties
     MaxSavedMoves=750
     // MOVE-TRIM
     bTrimSavedMoves=true
-    // MOVE-MERGE
-    bMergeMoves=true
     SavedMovesWarningInterval=5.0
     LastSavedMovesWarning=0     
     TauntCount=0
