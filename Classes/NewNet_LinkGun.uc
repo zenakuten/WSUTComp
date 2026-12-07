@@ -183,7 +183,8 @@ function NewNet_ServerBeamHit(byte ClientTimeStamp, float DT, int Aim, Replicate
     Start.X = V.X;
     Start.Y = V.Y;
     Start.Z = V.Z;
-    LF.ClientBeamHit(M.ClientTimeStamp - M.GetStamp(ClientTimeStamp) - DT + 0.5*M.AverDT, R, Start, bCheckHit, HitActor);
+    // EXACT-STAMP: traced right here, before this tick's clock step, so no half-tick guess
+    LF.ClientBeamHit(M.ClientTimeStamp - M.GetStamp(ClientTimeStamp) - DT, R, Start, bCheckHit, HitActor);
 }
 
 

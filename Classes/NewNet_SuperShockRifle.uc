@@ -6,11 +6,6 @@ var TimeStamp_Pawn T;
 var MutUTComp M;
 var float LastDT;
 
-// A NewNet shot the server's refire timer is holding back, see ServerStartFire
-var bool bNewNetDelayed;
-var byte DelayedMode;
-var float DelayStamp;
-
 struct ReplicatedRotator
 {
     var int Yaw;
@@ -44,9 +39,10 @@ function DisableNet()
 // Forgets the aim and position a client sent for a shot that hasn't fired
 function ClearClientAim()
 {
-    bNewNetDelayed = false;
+    NewNet_SuperShockBeamFire(FireMode[0]).bStampPending = false; // EXACT-STAMP
     NewNet_SuperShockBeamFire(FireMode[0]).bUseReplicatedInfo = false;
     NewNet_SuperShockBeamFire(FireMode[0]).bUseReplicatedRot = false;
+    NewNet_SuperShockBeamFire(FireMode[1]).bStampPending = false;
     NewNet_SuperShockBeamFire(FireMode[1]).bUseReplicatedInfo = false;
     NewNet_SuperShockBeamFire(FireMode[1]).bUseReplicatedRot = false;
 }
@@ -58,20 +54,6 @@ simulated function BringUp(optional Weapon PrevWeapon)
     if(Role == ROLE_Authority)
         ClearClientAim();
     Super.BringUp(PrevWeapon);
-}
-
-// The engine starts a held-back shot through here (AWeapon::TickAuthoritative) once
-// the refire timer allows. A NewNet shot keeps what its client sent, and its rewind
-// grows by the time it waited, so it still goes back to when the client fired.
-function ServerStartFire(byte Mode)
-{
-    Super.ServerStartFire(Mode);
-
-    if(bNewNetDelayed && Mode == DelayedMode && !FireMode[Mode].bServerDelayStartFire)
-    {
-        bNewNetDelayed = false;
-        NewNet_SuperShockBeamFire(FireMode[Mode]).PingDT += M.ClientTimeStamp - DelayStamp;
-    }
 }
 
 //// client only ////
@@ -248,7 +230,8 @@ function NewNet_ServerStartFire(byte Mode, byte ClientTimeStamp, float DT, Repli
         foreach DynamicActors(class'MutUTComp', M)
             break;
 
-    NewNet_SuperShockBeamFire(FireMode[Mode]).PingDT = M.ClientTimeStamp - M.GetStamp(ClientTimeStamp)-DT + 0.5*M.AverDT;
+    // EXACT-STAMP: lag as of now; DoTrace adds the server time until the shot fires
+    NewNet_SuperShockBeamFire(FireMode[Mode]).PingDT = M.ClientTimeStamp - M.GetStamp(ClientTimeStamp)-DT;
     NewNet_SuperShockBeamFire(FireMode[Mode]).bUseEnhancedNetCode = true;
     NewNet_SuperShockBeamFire(FireMode[Mode]).AverDT = M.AverDT;
 
@@ -273,6 +256,8 @@ function NewNet_ServerStartFire(byte Mode, byte ClientTimeStamp, float DT, Repli
     NewNet_SuperShockBeamFire(FireMode[Mode]).SavedRot.Pitch = R.Pitch;
     NewNet_SuperShockBeamFire(FireMode[Mode]).bUseReplicatedInfo=M.IsReasonableFireStart(Pawn(Owner), NewNet_SuperShockBeamFire(FireMode[Mode]).SavedVec, NewNet_SuperShockBeamFire(FireMode[Mode]).PingDT);
     NewNet_SuperShockBeamFire(FireMode[Mode]).bUseReplicatedRot=true;
+    NewNet_SuperShockBeamFire(FireMode[Mode]).StampTakenAt = M.ClientTimeStamp; // EXACT-STAMP, after ClearClientAim
+    NewNet_SuperShockBeamFire(FireMode[Mode]).bStampPending = true;
 
     if ( (FireMode[Mode].NextFireTime <= Level.TimeSeconds + FireMode[Mode].PreFireTime)
 		&& StartFire(Mode) )
@@ -282,10 +267,9 @@ function NewNet_ServerStartFire(byte Mode, byte ClientTimeStamp, float DT, Repli
     }
     else if ( FireMode[Mode].AllowFire() )
     {
+        // A held-back shot keeps what its client sent; the engine restarts it
+        // (AWeapon::TickAuthoritative) and DoTrace adds the wait to its rewind (EXACT-STAMP)
         FireMode[Mode].bServerDelayStartFire = true;
-        bNewNetDelayed = true;
-        DelayedMode = Mode;
-        DelayStamp = M.ClientTimeStamp;
 	}
 	else
 	{

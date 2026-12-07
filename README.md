@@ -18,6 +18,7 @@ V35
   - Add "Vehicle Snap" client setting under Misc tab which disables smoothing for vehicles, which reduces some delay in vehicle positions at the cost of unsmooth vehicle movement
   - The Shock combo is now entirely client-side as a setting in the UTComp menu (default on)
   - Immediately hide your own shock ball after completing a combo if you disable client combo above (the shock ball continued to fly even after the combo completed and got worse with higher ping)
+  - Improve timestamping for fully-compensated weapons
 - Movement
   - Add "High FPS move merging" server setting (default on) which fixes uneven movement at high FPS on big maps: air control that stops working along one axis, staircased air strafing, and sliding after letting go of the keys
     - Relevant issue: https://github.com/OldUnreal/UT2004Patches/issues/392
@@ -29,6 +30,8 @@ V35
   - Use native integer math for the NewNet tick stamps, and fewer script calls when sorting out what a lag-compensated trace hit
   - Lag-compensated shots only move a rewound player's or vehicle's collision copy into place when the shot passes near it, instead of moving every copy for every shot (most of a shot's server cost on busy Onslaught servers). This replaces the "Only Place Lag-Comp Copies Near Traces" server setting, which was off by default
   - The Link beam skips the server's per-tick aim-assist trace when there are no bots in the game, since it only exists to warn bots
+  - Trim script calls in the server's per-tick camera calculation for players in vehicles, vehicle turrets, and on foot in first person
+  - Add "Spectator Camera Rate" server setting (default off) which works out the server-side camera of spectators and dead players watching someone 20 or 10 times a second instead of every tick (two collision traces per tick for each spectator watching a vehicle). The server only uses it to decide what to send them, so at worst something new can appear up to 1/20 or 1/10s late for spectators
 - General
   - Remove shield overlay color on a spawned player once they fire in brightskin mode 3
   - Fixed self-knockback failing to work after a teammate did splash damage next to your vehicle with teammate boosting disabled
