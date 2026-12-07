@@ -1629,7 +1629,10 @@ function CheckHitMismatch(bool bBelievesHit, Actor BelievedHitActor, Actor Other
     else if(bBelievesHit)
     {
         P = Pawn(BelievedHitActor);
-        if(IsEnemyPawn(P) && P.Health > 0)
+        // A pawn with no controller that the server hit too may pass its damage on to
+        // something that isn't a pawn (e.g. OnslaughtSpecials2's link beam catchers, which
+        // are Vehicles feeding a power node), so the damage can count without NetDamage
+        if(IsEnemyPawn(P) && P.Health > 0 && (P.Controller != None || Other != P))
             ClientHitMismatch(true);
     }
 }
