@@ -13,11 +13,6 @@ var MutUTComp MutatorOwner;
 var array<UTComp_ONSTriggerHook> NodeMonitors;
 var array<UTComp_ONSTriggerHook> VehicleSpawnMonitors;
 
-var array<GameObjective.ScorerRecord> SavedScorers;
-
-var bool bGrabResult;
-var int PreIsolated;
-
 
 // var float DamageScoreQuota;
 var float IsolateBonusPctPerNode;
@@ -229,60 +224,44 @@ function InitialiseVehicleSpawnList(UTComp_ONSPlayerReplicationInfo NewPlayer)
 		VehicleSpawnMonitors[i].InitialiseVehicleSpawnList(NewPlayer);
 }
 
+// Called from the node's DisableObjective (CoreStage 1, before PowerCoreDestroyed clears Scorers).
+// Pays the isolate bonus: counts every severed team node, as before (the old PreIsolated was always 0).
 function PowerNodeDestroyed(ONSPowerNode Node)
 {
-	local NavigationPoint n;
-	local int IsolatedNum;
+	local ONSOnslaughtGame ONS;
+	local ONSPowerCore P;
+	local int IsolatedNum, i;
+	local float NodeScore, Factor;
 
-    ONSOnslaughtGame(Level.Game).UpdateSeveredLinks(); // snarf wtf
+	ONS = ONSOnslaughtGame(Level.Game);
+	ONS.UpdateSeveredLinks(); // sever what this node cut off, so the count sees it
 
-	for (n=Level.NavigationPointList; n!=none; n=n.NextNavigationPoint)
-		if (ONSPowerNode(n) != none && ONSPowerNode(n).bSevered && (ONSPowerNode(n).DefenderTeamIndex == 0 || ONSPowerNode(n).DefenderTeamIndex == 1))
+	NotifyUpdateLinkStateHook(Node); // same forward the old UpdateLinkStateHook call did first
+
+	if (OPGRI == none && Level.Game.GameReplicationInfo != none)
+		OPGRI = Level.Game.GameReplicationInfo; // NetDamage gates on OPGRI
+
+	// PowerCores = every ONSPowerCore in NavigationPointList (ONSOnslaughtGame.InitGame), fixed (bNoDelete)
+	for (i=0; i<ONS.PowerCores.Length; i++)
+	{
+		P = ONS.PowerCores[i];
+		if (P.bSevered && P.DefenderTeamIndex < 2 && ONSPowerNode(P) != none)
 			IsolatedNum++;
+	}
 
-
-	//PreIsolated = IsolatedNum; // snarf wtf?
-	SavedScorers = Node.Scorers;
-
-	bGrabResult = True;
-
-    UpdateLinkStateHook(Node); //snarf again, wtf dude
+	if (IsolatedNum > 0)
+	{
+		NodeScore = float(Node.Score);
+		Factor = IsolateBonusPctPerNode * IsolatedNum * 0.01;
+		for (i=0; i<Node.Scorers.Length; i++)
+			if (Node.Scorers[i].C != none)
+				Node.Scorers[i].C.PlayerReplicationInfo.Score += NodeScore * Node.Scorers[i].Pct * Factor;
+	}
 }
 
 function UpdateLinkStateHook(ONSPowerCore Node)
 {
-	local NavigationPoint n;
-	local int IsolatedNum, i;
-	local float ScoreBonus;
-
 	NotifyUpdateLinkStateHook(Node);
-
-	if (bGrabResult)
-	{
-		if (OPGRI == none && level.game.GameReplicationInfo != none)
-			OPGRI = level.game.GameReplicationInfo;
-
-		for (n=Level.NavigationPointList; n!=none; n=n.NextNavigationPoint)
-			if (ONSPowerNode(n) != none && ONSPowerNode(n).bSevered && (ONSPowerNode(n).DefenderTeamIndex == 0 || ONSPowerNode(n).DefenderTeamIndex == 1))
-				IsolatedNum++;
-
-		// We know how many powernodes have been isolated from destroying this node, update the scores of the contributors
-		if (IsolatedNum - PreIsolated > 0) // snarf wtfwtfwtf!
-		{
-			for (i=0; i<SavedScorers.Length; i++)
-			{
-				if (SavedScorers[i].C != none)
-				{
-					ScoreBonus = float(Node.Score) * SavedScorers[i].Pct * (IsolateBonusPctPerNode * (IsolatedNum - PreIsolated) * 0.01);
-                    //log("Got node isolate bonus! ScoreBonus="$ScoreBonus);
-					SavedScorers[i].C.PlayerReplicationInfo.Score += ScoreBonus;
-				}
-			}
-		}
-
-		bGrabResult = False;
-		PreIsolated = 0;
-	}
 }
 
 function int NetDamage(int OriginalDamage, int Damage, pawn injured, pawn instigatedBy, vector HitLocation, out vector Momentum, class<DamageType> DamageType)
