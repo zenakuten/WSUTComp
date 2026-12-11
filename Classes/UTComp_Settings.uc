@@ -208,7 +208,7 @@ defaultproperties
     MouseDPI=800
     VehicleSnapMode=0
     bInstantComboBlast=true
-    bHitMismatchSound=false
+    bHitMismatchSound=true
 
     instance=none
 }

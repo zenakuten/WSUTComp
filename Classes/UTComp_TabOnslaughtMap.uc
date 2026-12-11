@@ -1,8 +1,25 @@
 // ONSPlus: Coded by Shambler (Shambler__@Hotmail.com or Shambler@OldUnreal.com , ICQ:108730864)
-Class UTComp_TabOnslaughtMap extends UT2k4Tab_OnslaughtMap;
+Class UTComp_TabOnslaughtMap extends UT2k4Tab_OnslaughtMap
+	dependson(UTComp_ONSPlayerReplicationInfo);
 
 var actor SelectedSpawn;
 var float LastVInfoUpdate;
+
+// Spawn click on a vehicle: the map stays open until the server answers (ClientVehicleSpawnResult)
+var bool bAwaitingVehicleSpawn;
+var float VehicleSpawnClickTime;
+var string VehicleSpawnFailText;
+var float VehicleSpawnFailTimeLeft;
+var localized string VehicleSpawnFailTitle;
+var localized string VehicleSpawnFailHints[4]; // by EVehicleSpawnResult
+
+event Opened(GUIComponent Sender)
+{
+	Super.Opened(Sender);
+
+	bAwaitingVehicleSpawn = False;
+	VehicleSpawnFailTimeLeft = 0;
+}
 
 // Why make it so difficult to change the colour of a font...*grumbles*
 function InitComponent(GUIController MyController, GUIComponent MyOwner)
@@ -71,6 +88,32 @@ function bool InternalOnPreDraw(Canvas C)
 		{
 			DrawVehicleFactoryHint(UTComp_ONSPlayerReplicationInfo(PRI), ONSVehicleFactory(TempSelectedSpawn), ONSHUD);
 		}
+	}
+
+	// Answer to a vehicle spawn click: close once spawned (from Timer, not while drawing),
+	// otherwise show why for a few seconds and stay open so the player can pick again
+	if (bAwaitingVehicleSpawn && UTComp_ONSPlayerReplicationInfo(PRI) != None
+		&& UTComp_ONSPlayerReplicationInfo(PRI).VehicleSpawnResultTime >= VehicleSpawnClickTime)
+	{
+		bAwaitingVehicleSpawn = False;
+
+		if (UTComp_ONSPlayerReplicationInfo(PRI).VehicleSpawnResult == VSR_Accepted)
+			SetTimer(0.01, False);
+		else
+		{
+			VehicleSpawnFailText = VehicleSpawnFailHints[UTComp_ONSPlayerReplicationInfo(PRI).VehicleSpawnResult];
+			VehicleSpawnFailTimeLeft = 4.0;
+		}
+	}
+
+	if (VehicleSpawnFailTimeLeft > 0)
+	{
+		VehicleSpawnFailTimeLeft -= Controller.RenderDelta;
+
+		l_TeamText.SetVisibility(False);
+		l_HelpText.Caption = VehicleSpawnFailTitle;
+		l_HintText.Caption = VehicleSpawnFailText;
+		i_HintImage.Image = None;
 	}
 
     C.ColorModulate = ColorModulate;
@@ -154,11 +197,26 @@ function bool SpawnClick(GUIComponent Sender)
 			UTComp_ONSPlayerReplicationInfo(PRI).ONSPlusTeleportTo(SelectedSpawn);
 		}
 	}
+	else if (ONSVehicleFactory(SelectedSpawn) != None)
+	{
+		// Stays open until the server answers; InternalOnPreDraw closes it or shows why not
+		VehicleSpawnClickTime = PC.Level.TimeSeconds;
+		bAwaitingVehicleSpawn = True;
+		VehicleSpawnFailTimeLeft = 0;
+		UTComp_ONSPlayerReplicationInfo(PRI).ONSPlusSetStartCore(SelectedSpawn, true, PC);
+	}
 	else
 	{
 		Controller.CloseMenu(false);
 		UTComp_ONSPlayerReplicationInfo(PRI).ONSPlusSetStartCore(SelectedSpawn, true, PC);
 	}
+}
+
+// Closes the map after a vehicle spawn click succeeded (replaces the stock Timer, which nothing
+// in this tab starts)
+function Timer()
+{
+	Controller.CloseMenu(false);
 }
 
 // Right click
@@ -258,6 +316,11 @@ function bool DrawMap(Canvas C)
 
 defaultproperties
 {
+	VehicleSpawnFailTitle="Can't spawn at this vehicle"
+	VehicleSpawnFailHints(1)="It has been taken or destroyed. Choose another spawn point."
+	VehicleSpawnFailHints(2)="Its node is under attack. Choose another spawn point."
+	VehicleSpawnFailHints(3)="Every spawn point near it is blocked. Choose another spawn point."
+
 	Begin Object Class=GUILabel Name=HelpText
 		TextAlign=TXTA_Left
 		TextColor=(B=255,G=255,R=255)

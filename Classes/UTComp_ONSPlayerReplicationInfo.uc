@@ -32,6 +32,19 @@ var MutUTComp MutatorOwner;
 // To stop recursive calls of FindPlayerStart
 var bool bLookingForStart;
 
+// Answer to a map click on a vehicle (ClientVehicleSpawnResult). The map tab closes on
+// VSR_Accepted and shows why for the others, staying open so the player can pick again.
+enum EVehicleSpawnResult
+{
+	VSR_Accepted,        // spawned, or kept for the next respawn as before
+	VSR_Taken,           // taken, destroyed or lost with its node since the map last updated
+	VSR_NodeUnavailable, // its node can't be spawned at (under attack)
+	VSR_Blocked          // every PlayerStart of its node is blocked
+};
+var NavigationPoint VehicleStart;                // server: free start TrySpawnAtVehicle found, for ONSPlusFindPlayerStart
+var EVehicleSpawnResult VehicleSpawnResult;      // client: last answer
+var float VehicleSpawnResultTime;                // client: Level.TimeSeconds when it arrived
+
 // for scoreboard
 var float NodeDamagePoints;
 var float NodeHealPoints;
@@ -46,7 +59,7 @@ replication
 		StartSpawn;
 
 	reliable if (Role == ROLE_Authority)
-		ClientUpdateFactoryList, ClientUpdateFactoryListTeam, ClientUpdateFactoryClass;
+		ClientUpdateFactoryList, ClientUpdateFactoryListTeam, ClientUpdateFactoryClass, ClientVehicleSpawnResult;
 
 	reliable if (Role == ROLE_Authority)
 		NodeDamagePoints, NodeHealPoints, NodesConstructed, NodesDestroyed, NodesDestroyedConstructing, CoresDestroyed;
@@ -65,6 +78,14 @@ function SetStartCore(ONSPowerCore Core, bool bTemporary)
 
 function ONSPlusSetStartCore(actor Spawn, bool bTemporary, optional Controller Requester)
 {
+	// Spawn click on a vehicle: the client's map stays open until this answers
+	if (bTemporary && Requester != None && ONSVehicleFactory(Spawn) != None)
+	{
+		if (Controller(Owner) != None)
+			ClientVehicleSpawnResult(TrySpawnAtVehicle(ONSVehicleFactory(Spawn), Controller(Owner)));
+		return;
+	}
+
 	if (Spawn == None || ONSPlusValidSpawnPoint(Spawn, True))
 	{
 		if (bTemporary)
@@ -114,6 +135,126 @@ function bool ONSPlusValidSpawnPoint(out actor Spawn, optional bool bTryRedoSpaw
 	}
 
 	return False;
+}
+
+// Spawn click on one of the team's vehicles: spawn C at the nearest free PlayerStart of the
+// vehicle's node, or say why not so the client can keep its map open. Never spawns elsewhere.
+function EVehicleSpawnResult TrySpawnAtVehicle(ONSVehicleFactory Factory, Controller C)
+{
+	local int i;
+	local ONSPowerCore OwnerCore;
+	local NavigationPoint Start;
+	local class<UTComp_xPawn> XPawnClass;
+
+	for (i=0; i<ServerVSpawnList.Length; i++)
+		if (ServerVSpawnList[i].Factory == Factory)
+			break;
+
+	if (Team == None || Factory.TeamNum != Team.TeamIndex || Factory.LastSpawned == None || !Factory.LastSpawned.bTeamLocked)
+	{
+		// Hide its icon now. Clearing bSpawned here makes RequestVehicleInfoUpdate show it again if
+		// the team gets a vehicle there before the next spawn notification.
+		if (i < ServerVSpawnList.Length)
+			ServerVSpawnList[i].bSpawned = false;
+		ClientUpdateFactoryList(Factory, false);
+		return VSR_Taken;
+	}
+
+	if (i < ServerVSpawnList.Length)
+		OwnerCore = ServerVSpawnList[i].OwningCore;
+	if (!ONSOnslaughtGame(Level.Game).ValidSpawnPoint(OwnerCore, Team.TeamIndex))
+		return VSR_NodeUnavailable;
+
+	// Alive: keep it for the next respawn, as a spawn click on a node does
+	if (C.Pawn != None)
+	{
+		TemporaryStartSpawn = Factory;
+		TemporaryStartCore = None;
+		return VSR_Accepted;
+	}
+
+	Start = FindVehicleStart(OwnerCore, Factory, 255);
+	if (Start == None)
+	{
+		// Last resort: every start is blocked, so let the player spawn inside one of the team's
+		// vehicles parked over a start. Only UTComp_xPawn knows to allow that (EncroachingOn).
+		XPawnClass = class<UTComp_xPawn>(C.PawnClass);
+		if (XPawnClass == None)
+			return VSR_Blocked;
+		Start = FindVehicleStart(OwnerCore, Factory, Team.TeamIndex);
+		if (Start == None)
+			return VSR_Blocked;
+		XPawnClass.default.SpawnVehicleTeam = Team.TeamIndex;
+	}
+
+	TemporaryStartSpawn = Factory;
+	TemporaryStartCore = None;
+	VehicleStart = Start;
+	C.ServerRestartPlayer();
+	VehicleStart = None;
+	if (XPawnClass != None)
+		XPawnClass.default.SpawnVehicleTeam = 255;
+
+	// ONSPlusFindPlayerStart ran (it clears TemporaryStartSpawn) but the pawn still didn't spawn.
+	// If the restart didn't run at all (e.g. before the match starts), the click is kept for the
+	// next spawn, as before.
+	if (C.Pawn == None && TemporaryStartSpawn == None)
+		return VSR_Blocked;
+
+	return VSR_Accepted;
+}
+
+// The nearest of OwnerCore's PlayerStarts to Pad where a player's pawn can be spawned, or None.
+// Each start is tested by spawning UTComp_SpawnProbe there, which the engine refuses in exactly
+// the cases it refuses the pawn: parked vehicles, players and blocking geometry.
+// VehicleTeam other than 255: that team's vehicles don't block (TrySpawnAtVehicle's last resort).
+function NavigationPoint FindVehicleStart(ONSPowerCore OwnerCore, Actor Pad, byte VehicleTeam)
+{
+	local array<PlayerStart> Starts;
+	local array<float> Dists;
+	local PlayerStart P;
+	local Actor Probe;
+	local float Dist;
+	local int i, j;
+
+	// Usable starts (as RatePlayerStart allows), nearest to the pad first
+	for (i=0; i<OwnerCore.CloseActors.Length; i++)
+	{
+		P = PlayerStart(OwnerCore.CloseActors[i]);
+		if (P != None && P.bEnabled && !P.PhysicsVolume.bWaterVolume)
+		{
+			Dist = VSize(P.Location - Pad.Location);
+			j = Starts.Length;
+			while (j > 0 && Dists[j-1] > Dist)
+				j--;
+			Starts.Insert(j, 1);
+			Dists.Insert(j, 1);
+			Starts[j] = P;
+			Dists[j] = Dist;
+		}
+	}
+
+	class'UTComp_SpawnProbe'.default.SpawnVehicleTeam = VehicleTeam;
+	for (i=0; i<Starts.Length; i++)
+	{
+		Probe = Spawn(class'UTComp_SpawnProbe',,, Starts[i].Location, Starts[i].Rotation);
+		if (Probe != None)
+		{
+			Probe.Destroy();
+			break;
+		}
+	}
+	class'UTComp_SpawnProbe'.default.SpawnVehicleTeam = 255;
+
+	if (i < Starts.Length)
+		return Starts[i];
+	return None;
+}
+
+simulated function ClientVehicleSpawnResult(EVehicleSpawnResult Result)
+{
+	VehicleSpawnResult = Result;
+	VehicleSpawnResultTime = Level.TimeSeconds;
 }
 
 function TeleportTo(ONSPowerCore Core)
@@ -236,6 +377,13 @@ function array<NavigationPoint> ONSPlusFindPlayerStart(optional bool bSkipRules,
 	TemporaryStartSpawn = None;
 	TemporaryStartCore = None;
 
+	// Restart from TrySpawnAtVehicle, which already checked the vehicle and found a free start
+	if (VehicleStart != None && SelectedPC != None && !bForceStartSpawn)
+	{
+		StartList[0] = VehicleStart;
+		bLookingForStart = False;
+		return StartList;
+	}
 
 	if (SelectedPC == None || bForceStartSpawn)
 	{
@@ -366,8 +514,16 @@ function array<NavigationPoint> ONSPlusFindPlayerStart(optional bool bSkipRules,
 
 		ClosestDist = -1;
 
+		// Respawn kept from an earlier click: the nearest start the pawn can actually spawn at.
+		// None free: return no start, so the normal spawn choice is used.
+		if (OwnerCore != none && !bForceStartSpawn)
+		{
+			StartList[0] = FindVehicleStart(OwnerCore, SelectedPC, 255);
+			if (StartList[0] == None)
+				StartList.Length = 0;
+		}
 		// Found the owner-powernode, iterate it's playerstart list for the closest playerstart
-		if (OwnerCore != none)
+		else if (OwnerCore != none)
 		{
 			for (i=0; i<OwnerCore.CloseActors.Length; i++)
 			{

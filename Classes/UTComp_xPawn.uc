@@ -54,6 +54,8 @@ var float lastSkinUpdateTime;
 var array<Combiner> SkinCombiners;
 var ConstantColor SkinColor;
 
+var byte SpawnVehicleTeam; // see EncroachingOn; 255 = off
+
 // The local player's UTComp_SkinCache (see SkinVariant), and its skin variants.
 var UTComp_SkinCache SkinCache;
 const SKIN_DM = 0;
@@ -1811,6 +1813,17 @@ function ResetAirJumpsForMultiDodge()
         MultiJumpRemaining = MaxMultiJump;
 }
 
+// A pawn being spawned (no Controller yet) is refused wherever it overlaps another pawn.
+// UTComp_ONSPlayerReplicationInfo.TrySpawnAtVehicle sets SpawnVehicleTeam on the class default
+// around one restart, as a last resort when every start near the clicked vehicle is blocked:
+// vehicles of that team then don't block, and the player spawns inside one.
+event bool EncroachingOn(Actor Other)
+{
+    if (SpawnVehicleTeam != 255 && Controller == None && Vehicle(Other) != None && Vehicle(Other).Team == SpawnVehicleTeam)
+        return false;
+    return Super.EncroachingOn(Other);
+}
+
 function PossessedBy(Controller C)
 {
     Super.PossessedBy(C);
@@ -1894,6 +1907,7 @@ function ApplySlopeClearance()
 
 defaultproperties
 {
+    SpawnVehicleTeam=255
     bAlwaysRelevant=True
     BrightSkinColors(0)=(A=255)
     BrightSkinColors(1)=(R=200,A=255)
