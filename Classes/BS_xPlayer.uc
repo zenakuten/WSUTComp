@@ -197,7 +197,6 @@ var float LastWeaponEffectSent;
 
 var float LastVRequestTime;
 
-var UTComp_NodeDamageHook NodeDamageHook;
 var UTComp_VehicleSnap VehicleSnap;  // client, only while Settings.VehicleSnapMode != 0
 
 var int PreferredExitPoint;
@@ -546,12 +545,6 @@ simulated function PostBeginPlay()
     if (HUDSettings == none)
         HUDSettings = new(none, "ClientHUDSettings") class'UTComp_HUDSettings';
 
-    if(NodeDamageHook == None)
-    {
-        NodeDamageHook = spawn(class'UTComp_NodeDamageHook', self);
-        NodeDamageHook.Tag = 'UTComp_ONSNodeDamaged';
-    }
-
     // Server: the taunt limit comes from the server's own settings, never from the client
     if (Level.NetMode != NM_Client)
     {
@@ -666,12 +659,6 @@ simulated function DenyPlayer()
 simulated function Destroyed()
 {
     local LinkedReplicationInfo LPRI, Next;
-
-    if(NodeDamageHook != none)
-    {
-        NodeDamageHook.Destroy();
-        NodeDamageHook = none;
-    }
 
     if(VehicleSnap != None)
     {

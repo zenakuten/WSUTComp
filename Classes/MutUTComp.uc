@@ -534,7 +534,8 @@ function SetupWhitelist()
 function ModifyPlayer(Pawn Other)
 {
     local inventory inv;
-    local int i;
+    local int i, TeamNum;
+    local UTComp_ONSPlayerReplicationInfo ONSPRI;
 
     if(xPawn(other) != None)
     {
@@ -597,20 +598,22 @@ function ModifyPlayer(Pawn Other)
 
     Super.ModifyPlayer(Other);
 
-    if (ONSOnslaughtGame(Level.Game) != none && Other != none && Other.PlayerReplicationInfo != none && UTComp_ONSPlayerReplicationInfo(Other.PlayerReplicationInfo) != none)
+    // ONS (ONSGameRules exists only there): fill the player's vehicle list once per team
+    if (ONSGameRules != None && Other != none)
 	{
-		if (UTComp_ONSPlayerReplicationInfo(Other.PlayerReplicationInfo).MutatorOwner == none)
-			UTComp_ONSPlayerReplicationInfo(Other.PlayerReplicationInfo).MutatorOwner = self;
-
-		if (!UTComp_ONSPlayerReplicationInfo(Other.PlayerReplicationInfo).bInitializedVSpawnList
-			|| UTComp_ONSPlayerReplicationInfo(Other.PlayerReplicationInfo).LastInitialiseTeam != Other.GetTeamNum())
+		ONSPRI = UTComp_ONSPlayerReplicationInfo(Other.PlayerReplicationInfo);
+		if (ONSPRI != none)
 		{
-            if(ONSGameRules != None)
-            {
-                ONSGameRules.InitialiseVehicleSpawnList(UTComp_ONSPlayerReplicationInfo(Other.PlayerReplicationInfo));
-            }
-			UTComp_ONSPlayerReplicationInfo(Other.PlayerReplicationInfo).bInitializedVSpawnList = True;
-			UTComp_ONSPlayerReplicationInfo(Other.PlayerReplicationInfo).LastInitialiseTeam = Other.GetTeamNum();
+			if (ONSPRI.MutatorOwner == none)
+				ONSPRI.MutatorOwner = self;
+
+			TeamNum = Other.GetTeamNum();
+			if (!ONSPRI.bInitializedVSpawnList || ONSPRI.LastInitialiseTeam != TeamNum)
+			{
+				ONSGameRules.InitialiseVehicleSpawnList(ONSPRI);
+				ONSPRI.bInitializedVSpawnList = True;
+				ONSPRI.LastInitialiseTeam = TeamNum;
+			}
 		}
     }
 }

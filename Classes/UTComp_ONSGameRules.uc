@@ -13,6 +13,9 @@ var MutUTComp MutatorOwner;
 var array<UTComp_ONSTriggerHook> NodeMonitors;
 var array<UTComp_ONSTriggerHook> VehicleSpawnMonitors;
 
+// Server's only node damage hook (TakeDamageEvent 'UTComp_ONSNodeDamaged'), shared by all players
+var UTComp_NodeDamageHook NodeDamageHook;
+
 
 // var float DamageScoreQuota;
 var float IsolateBonusPctPerNode;
@@ -47,6 +50,9 @@ function OPInitialise()
 		return;
 
     IsolateBonusPctPerNode=MutatorOwner.RepInfo.NodeIsolateBonusPct;
+
+	if (NodeDamageHook == none)
+		NodeDamageHook = Spawn(Class'UTComp_NodeDamageHook');
 
 	// Setup the node monitors
 	if (true)
@@ -124,7 +130,8 @@ function OPInitialise()
 	//if (MutatorOwner.bAllowEnhancedRadar)
 	if (true)
 	{
-		foreach AllActors(Class'ONSVehicleFactory', VF)
+		// ONSVehicleFactory is bStatic=False (const), so DynamicActors finds every one, in the same order
+		foreach DynamicActors(Class'ONSVehicleFactory', VF)
 		{
 			if (VF.Event == '')
 				//VF.Event = 'ONSPlusVehicleSpawned';
@@ -267,34 +274,39 @@ function UpdateLinkStateHook(ONSPowerCore Node)
 function int NetDamage(int OriginalDamage, int Damage, pawn injured, pawn instigatedBy, vector HitLocation, out vector Momentum, class<DamageType> DamageType)
 {
 	local int CurDamage, ptsDamage;
+	local Vehicle V;
+	local UTComp_ONSPlayerReplicationInfo ONSPRI;
 
 	CurDamage = Damage;
     if ( NextGameRules != None )
 		CurDamage = NextGameRules.NetDamage( OriginalDamage,Damage,injured,instigatedBy,HitLocation,Momentum,DamageType );
 
-	if (DamageType != Class'DamTypeLinkShaft' && injured != None
-		&& Vehicle(injured) != None && !Vehicle(injured).IsVehicleEmpty() && instigatedBy != None
-		&& instigatedBy != injured && CurDamage > 0 && instigatedBy.Controller != none
-		&& instigatedBy.Controller.PlayerReplicationInfo != none
-		&& UTComp_ONSPlayerReplicationInfo(instigatedBy.Controller.PlayerReplicationInfo) != none)
-	{
-		if (OPGRI == none && PlayerController(instigatedBy.Controller) != none && PlayerController(instigatedBy.Controller).GameReplicationInfo != none)
-			OPGRI = PlayerController(instigatedBy.Controller).GameReplicationInfo;
+	// Damage bonus for hurting a manned vehicle. Cheap tests first: IsVehicleEmpty is a script call.
+	V = Vehicle(injured);
+	if (V == None || CurDamage <= 0 || instigatedBy == None || instigatedBy == injured
+		|| DamageType == Class'DamTypeLinkShaft' || instigatedBy.Controller == none)
+		return CurDamage;
 
-		if (OPGRI != none)
-		{
-            ptsDamage = Min(curDamage, Vehicle(Injured).Health);
-			if (Vehicle(injured).Team != instigatedBy.Controller.PlayerReplicationInfo.TeamID)
-            {
-				UTComp_ONSPlayerReplicationInfo(instigatedBy.Controller.PlayerReplicationInfo).AddVehicleDamageBonus(float(ptsDamage) / float(MutatorOwner.RepInfo.VehicleDamagePoints));
-            }
-			else
-            {
-				UTComp_ONSPlayerReplicationInfo(instigatedBy.Controller.PlayerReplicationInfo).AddVehicleDamageBonus(-1.0 * float(ptsDamage) / float(MutatorOwner.RepInfo.VehicleDamagePoints));
-            }
-		}
+	ONSPRI = UTComp_ONSPlayerReplicationInfo(instigatedBy.Controller.PlayerReplicationInfo);
+	if (ONSPRI == none || V.IsVehicleEmpty())
+		return CurDamage;
+
+	if (OPGRI == none && PlayerController(instigatedBy.Controller) != none && PlayerController(instigatedBy.Controller).GameReplicationInfo != none)
+		OPGRI = PlayerController(instigatedBy.Controller).GameReplicationInfo;
+
+	if (OPGRI != none)
+	{
+        ptsDamage = Min(curDamage, V.Health);
+		if (V.Team != ONSPRI.TeamID)
+        {
+			ONSPRI.AddVehicleDamageBonus(float(ptsDamage) / float(MutatorOwner.RepInfo.VehicleDamagePoints));
+        }
+		else
+        {
+			ONSPRI.AddVehicleDamageBonus(-1.0 * float(ptsDamage) / float(MutatorOwner.RepInfo.VehicleDamagePoints));
+        }
 	}
-    
+
 	return CurDamage;
 }
 

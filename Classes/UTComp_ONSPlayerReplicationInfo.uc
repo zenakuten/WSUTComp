@@ -59,9 +59,9 @@ replication
 		StartSpawn;
 
 	reliable if (Role == ROLE_Authority)
-		ClientUpdateFactoryList, ClientUpdateFactoryListTeam, ClientUpdateFactoryClass, ClientVehicleSpawnResult;
+		ClientUpdateFactoryList, ClientUpdateFactoryListTeam, ClientVehicleSpawnResult;
 
-	reliable if (Role == ROLE_Authority)
+	reliable if (bNetDirty && Role == ROLE_Authority)
 		NodeDamagePoints, NodeHealPoints, NodesConstructed, NodesDestroyed, NodesDestroyedConstructing, CoresDestroyed;
 
 	reliable if (Role < ROLE_Authority)
@@ -351,8 +351,10 @@ function array<NavigationPoint> ONSPlusFindPlayerStart(optional bool bSkipRules,
 	local ONSPowerCore OwnerCore;
 	local bool bDoubleBreak;
 	local controller C;
+	local ONSOnslaughtGame ONS;
 
 	bLookingForStart = True;
+	ONS = ONSOnslaughtGame(Level.Game);
 	
 	if (!bSkipRules && Level.Game.GameRulesModifiers != None)
 	{
@@ -408,7 +410,7 @@ function array<NavigationPoint> ONSPlusFindPlayerStart(optional bool bSkipRules,
 					if (SelectedPC != none && ServerVSpawnList[i].Factory == SelectedPC)
 					{
 						if (ServerVSpawnList[i].OwningCore != none
-							&& ONSOnslaughtGame(Level.Game).ValidSpawnPoint(ServerVSpawnList[i].OwningCore, TeamNum))
+							&& ONS.ValidSpawnPoint(ServerVSpawnList[i].OwningCore, TeamNum))
 							SelectedPC = ServerVSpawnList[i].OwningCore;
 						else
 							SelectedPC = None;
@@ -426,8 +428,8 @@ function array<NavigationPoint> ONSPlusFindPlayerStart(optional bool bSkipRules,
 
 	if (SelectedPC == None)
 	{
-		if (ONSOnslaughtGame(level.game).PowerCores[ONSOnslaughtGame(level.game).FinalCore[TeamNum]].PoweredBy(1 - TeamNum))
-			SelectedPC = ONSOnslaughtGame(level.game).PowerCores[ONSOnslaughtGame(level.game).FinalCore[TeamNum]];
+		if (ONS.PowerCores[ONS.FinalCore[TeamNum]].PoweredBy(1 - TeamNum))
+			SelectedPC = ONS.PowerCores[ONS.FinalCore[TeamNum]];
 
 		if (SelectedPC == None)
 		{
@@ -435,34 +437,34 @@ function array<NavigationPoint> ONSPlusFindPlayerStart(optional bool bSkipRules,
 			EnemyTeam = abs(TeamNum - 1);
 			BestRating = 255;
 
-			for (i=0; i<ONSOnslaughtGame(level.game).PowerCores.Length; i++)
+			for (i=0; i<ONS.PowerCores.Length; i++)
 			{
-				if (ONSOnslaughtGame(level.game).ValidSpawnPoint(ONSOnslaughtGame(level.game).PowerCores[i], TeamNum))
+				if (ONS.ValidSpawnPoint(ONS.PowerCores[i], TeamNum))
 				{
-					NewRating = ONSOnslaughtGame(level.game).PowerCores[i].FinalCoreDistance[EnemyTeam];
+					NewRating = ONS.PowerCores[i].FinalCoreDistance[EnemyTeam];
 
 					if (NewRating < BestRating)
 					{
 						BestRating = NewRating;
-						SelectedPC = ONSOnslaughtGame(level.game).PowerCores[i];
+						SelectedPC = ONS.PowerCores[i];
 					}
 					else if (NewRating == BestRating) // If we have two nodes at equal link distance, we check geometric distance
 					{
-						CoreDistA = VSize(ONSOnslaughtGame(level.game).PowerCores[ONSOnslaughtGame(level.game).FinalCore[EnemyTeam]].Location
-								- ONSOnslaughtGame(level.game).PowerCores[i].Location);
+						CoreDistA = VSize(ONS.PowerCores[ONS.FinalCore[EnemyTeam]].Location
+								- ONS.PowerCores[i].Location);
 
-						CoreDistB = VSize(ONSOnslaughtGame(level.game).PowerCores[ONSOnslaughtGame(level.game).FinalCore[EnemyTeam]].Location
+						CoreDistB = VSize(ONS.PowerCores[ONS.FinalCore[EnemyTeam]].Location
 								- SelectedPC.Location);
 
 						if (CoreDistA < CoreDistB)
-							SelectedPC = ONSOnslaughtGame(level.game).PowerCores[i];
+							SelectedPC = ONS.PowerCores[i];
 					}
 				}
 			}
 
 			// If no valid power node found, set to power core.
 			if (SelectedPC == None)
-				SelectedPC = ONSOnslaughtGame(level.game).PowerCores[ONSOnslaughtGame(level.game).FinalCore[TeamNum]];
+				SelectedPC = ONS.PowerCores[ONS.FinalCore[TeamNum]];
 		}
 	}
 
@@ -473,7 +475,7 @@ function array<NavigationPoint> ONSPlusFindPlayerStart(optional bool bSkipRules,
 		{
 			if (NavigationPoint(ONSPowerCore(SelectedPC).CloseActors[i]) != None)
 			{
-				NewRating = ONSOnslaughtGame(level.game).RatePlayerStart(NavigationPoint(ONSPowerCore(SelectedPC).CloseActors[i]), TeamNum, Controller(Owner));
+				NewRating = ONS.RatePlayerStart(NavigationPoint(ONSPowerCore(SelectedPC).CloseActors[i]), TeamNum, Controller(Owner));
 
 				if (NewRating > BestRating)
 				{
@@ -487,16 +489,16 @@ function array<NavigationPoint> ONSPlusFindPlayerStart(optional bool bSkipRules,
 	else if (SelectedPC != none && ONSVehicleFactory(SelectedPC) != none)
 	{
 		// Iterate your teams powernodes
-		for (i=0; i<ONSOnslaughtGame(level.game).PowerCores.Length; i++)
+		for (i=0; i<ONS.PowerCores.Length; i++)
 		{
-			if (ONSOnslaughtGame(Level.Game).ValidSpawnPoint(ONSOnslaughtGame(level.game).PowerCores[i], TeamNum))
+			if (ONS.ValidSpawnPoint(ONS.PowerCores[i], TeamNum))
 			{
 				// Find the powernode that 'owns' the selected vehicle spawn
-				for (j=0; j<ONSOnslaughtGame(level.game).PowerCores[i].CloseActors.Length; j++)
+				for (j=0; j<ONS.PowerCores[i].CloseActors.Length; j++)
 				{
-					if (ONSOnslaughtGame(level.game).PowerCores[i].CloseActors[j] == SelectedPC)
+					if (ONS.PowerCores[i].CloseActors[j] == SelectedPC)
 					{
-						OwnerCore = ONSOnslaughtGame(level.game).PowerCores[i];
+						OwnerCore = ONS.PowerCores[i];
 						bDoubleBreak = True;
 
 						break;
@@ -557,11 +559,11 @@ function array<NavigationPoint> ONSPlusFindPlayerStart(optional bool bSkipRules,
 	}
 
 	if (StartList.Length > 0 && PlayerStart(StartList[0]) == None && (SelectedPC == none ||
-		(SelectedPC != ONSOnslaughtGame(level.game).PowerCores[ONSOnslaughtGame(level.game).FinalCore[TeamNum]]
+		(SelectedPC != ONS.PowerCores[ONS.FinalCore[TeamNum]]
 		&& ONSPowerCore(SelectedPC) != none)))
 	{
 		// couldn't find a start at the requested node, so try powercore
-		SelectedPC = ONSOnslaughtGame(level.game).PowerCores[ONSOnslaughtGame(level.game).FinalCore[TeamNum]];
+		SelectedPC = ONS.PowerCores[ONS.FinalCore[TeamNum]];
 		StartList.Length = 0;
 
 		if (SelectedPC != none)
@@ -570,7 +572,7 @@ function array<NavigationPoint> ONSPlusFindPlayerStart(optional bool bSkipRules,
 			{
 				if (NavigationPoint(ONSPowerCore(SelectedPC).CloseActors[i]) != None)
 				{
-					NewRating = ONSOnslaughtGame(level.game).RatePlayerStart(NavigationPoint(ONSPowerCore(SelectedPC).CloseActors[i]), TeamNum, Controller(Owner));
+					NewRating = ONS.RatePlayerStart(NavigationPoint(ONSPowerCore(SelectedPC).CloseActors[i]), TeamNum, Controller(Owner));
 
 					if (NewRating > BestRating)
 					{
@@ -587,12 +589,13 @@ function array<NavigationPoint> ONSPlusFindPlayerStart(optional bool bSkipRules,
 	return StartList;
 }
 
-// Handle the list of vehicle factories and their current vehicle
-function UpdateFactoryList(ONSVehicleFactory SubjectFactory)
+// Handle the list of vehicle factories and their current vehicle.
+// OwningCore: the node owning SubjectFactory, found once per factory by UTComp_ONSTriggerHook.
+// Only used when the factory is new to this list (callers that omit it pass listed factories).
+function UpdateFactoryList(ONSVehicleFactory SubjectFactory, optional ONSPowerCore OwningCore)
 {
 	local int i, ListPos;
-	local bool bInList, bDoubleBreak;
-	local NavigationPoint n;
+	local bool bInList;
 
 	if (ONSOnslaughtGame(level.game) == none)
 		return;
@@ -627,40 +630,14 @@ function UpdateFactoryList(ONSVehicleFactory SubjectFactory)
 
 		ServerVSpawnList[ListPos].Factory = SubjectFactory;
 		ServerVSpawnList[ListPos].bSpawned = SubjectFactory.LastSpawned != none && SubjectFactory.LastSpawned.bTeamLocked;
-
-
-		// Store the owning power node/core
-		for (n=Level.NavigationPointList; n!=none; n=n.NextNavigationPoint)
-		{
-			if (ONSPowerCore(n) != none)
-			{
-				for (i=0; i<ONSPowerCore(n).CloseActors.Length; ++i)
-				{
-					if (ONSPowerCore(n).CloseActors[i] == SubjectFactory)
-					{
-						ServerVSpawnList[ListPos].OwningCore = ONSPowerCore(n);
-
-						bDoubleBreak = True;
-						break;
-					}
-				}
-
-				if (bDoubleBreak)
-				{
-					bDoubleBreak = False;
-					break;
-				}
-			}
-		}
+		ServerVSpawnList[ListPos].OwningCore = OwningCore;
 	}
 
-	// Replication
-	ClientUpdateFactoryList(SubjectFactory, ServerVSpawnList[ListPos].bSpawned);
-
-
-	// bInList is usefull in that you can do an initial replication of once-off values
-	if (!bInList)
-		ClientUpdateFactoryClass(SubjectFactory, SubjectFactory.VehicleClass);
+	// Replication. A new factory also sends its vehicle class (a once-off value) in the same call.
+	if (bInList)
+		ClientUpdateFactoryList(SubjectFactory, ServerVSpawnList[ListPos].bSpawned);
+	else
+		ClientUpdateFactoryList(SubjectFactory, ServerVSpawnList[ListPos].bSpawned, SubjectFactory.VehicleClass);
 }
 
 // This function is very similar to the above function
@@ -696,7 +673,8 @@ function UpdateFactoryListTeam(ONSVehicleFactory SubjectFactory, byte NewTeam)
 	ClientUpdateFactoryListTeam(SubjectFactory, NewTeam);
 }
 
-simulated function ClientUpdateFactoryList(ONSVehicleFactory SubjectFactory, bool bNewlySpawned)
+// InitialVehicleClass: sent only the first time the server lists this factory for the player
+simulated function ClientUpdateFactoryList(ONSVehicleFactory SubjectFactory, bool bNewlySpawned, optional class<Vehicle> InitialVehicleClass)
 {
 	local int i, ListPos;
 
@@ -707,6 +685,8 @@ simulated function ClientUpdateFactoryList(ONSVehicleFactory SubjectFactory, boo
 		if (ClientVSpawnList[i].Factory == SubjectFactory)
 		{
 			ClientVSpawnList[i].bSpawned = bNewlySpawned;
+			if (InitialVehicleClass != None)
+				ClientVSpawnList[i].VehicleClass = InitialVehicleClass;
 			return;
 		}
 	}
@@ -717,6 +697,7 @@ simulated function ClientUpdateFactoryList(ONSVehicleFactory SubjectFactory, boo
 
 	ClientVSpawnList[ListPos].Factory = SubjectFactory;
 	ClientVSpawnList[ListPos].bSpawned = bNewlySpawned;
+	ClientVSpawnList[ListPos].VehicleClass = InitialVehicleClass;
 }
 
 // Very similar to above function
@@ -738,27 +719,6 @@ simulated function ClientUpdateFactoryListTeam(ONSVehicleFactory SubjectFactory,
 
 	ClientVSpawnList[ListPos].Factory = SubjectFactory;
 	ClientVSpawnList[ListPos].CurFactoryTeam = NewTeam;
-}
-
-// Again, similar to above function
-simulated function ClientUpdateFactoryClass(ONSVehicleFactory SubjectFactory, class<Vehicle> InitialVehicleClass)
-{
-	local int i, ListPos;
-
-	for (i=0; i<ClientVSpawnList.Length; i++)
-	{
-		if (ClientVSpawnList[i].Factory == SubjectFactory)
-		{
-			ClientVSpawnList[i].VehicleClass = InitialVehicleClass;
-			return;
-		}
-	}
-
-	ListPos = ClientVSpawnList.Length;
-	ClientVSpawnList.Length = ClientVSpawnList.Length + 1;
-
-	ClientVSpawnList[ListPos].Factory = SubjectFactory;
-	ClientVSpawnList[ListPos].VehicleClass = InitialVehicleClass;
 }
 
 function RequestVehicleInfoUpdate()

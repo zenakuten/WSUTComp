@@ -33,19 +33,25 @@ function bool InternalOnPreDraw(Canvas C)
 {
 	local UTComp_ONSHudOnslaught ONSHUD;
 	local actor TempSelectedSpawn;
+	local ONSPowerCore Core;
+	local PlayerController PC;
+	local UTComp_ONSPlayerReplicationInfo OPPRI;
 
     local plane ColorModulate;
 
     ColorModulate = C.ColorModulate;
 
-	ONSHUD = UTComp_ONSHudOnslaught(PlayerOwner().myHud);
+	// Runs every frame while the map is open: PlayerOwner() and the casts are done once
+	PC = PlayerOwner();
+	ONSHUD = UTComp_ONSHudOnslaught(PC.myHud);
     if(ONSHUD == None)
         return false;
 
+	OPPRI = UTComp_ONSPlayerReplicationInfo(PRI);
 	TempSelectedSpawn = ONSHUD.LocateSpawnArea(Controller.MouseX - OnslaughtMapCenterX + 3.5, Controller.MouseY - OnslaughtMapCenterY + 3.5, OnslaughtMapRadius);
+	Core = ONSPowerCore(TempSelectedSpawn);
 
-	if (TempSelectedSpawn == none || (ONSPowerCore(TempSelectedSpawn) != none
-		&& (ONSPowerCore(TempSelectedSpawn).CoreStage == 255 || ONSPowerCore(TempSelectedSpawn).PowerLinks.Length == 0)))
+	if (TempSelectedSpawn == none || (Core != none && (Core.CoreStage == 255 || Core.PowerLinks.Length == 0)))
 	{
 		l_HintText.Caption = "";
 		l_HelpText.Caption = "";
@@ -57,9 +63,9 @@ function bool InternalOnPreDraw(Canvas C)
 	{
 		l_TeamText.SetVisibility(False);
 
-		if (ONSPowerCore(TempSelectedSpawn) != none)
+		if (Core != none)
 		{
-			if (ONSPowerCore(TempSelectedSpawn).bUnderAttack || (ONSPowerCore(TempSelectedSpawn).CoreStage == 0 && ONSPowerCore(TempSelectedSpawn).bSevered))
+			if (Core.bUnderAttack || (Core.CoreStage == 0 && Core.bSevered))
 			{
 				DrawAttackHint();
 			}
@@ -67,10 +73,10 @@ function bool InternalOnPreDraw(Canvas C)
 			{
 				DrawSpawnHint();
 			}
-			else if (ONSPowerCore(TempSelectedSpawn).bFinalCore)
+			else if (Core.bFinalCore)
 			{
-				if (PlayerOwner() != none && PlayerOwner().PlayerReplicationInfo != none && PlayerOwner().PlayerReplicationInfo.Team != none &&
-					ONSPowerCore(TempSelectedSpawn).DefenderTeamIndex == PlayerOwner().PlayerReplicationInfo.Team.TeamIndex)
+				if (PC != none && PC.PlayerReplicationInfo != none && PC.PlayerReplicationInfo.Team != none &&
+					Core.DefenderTeamIndex == PC.PlayerReplicationInfo.Team.TeamIndex)
 				{
 					DrawCoreHint(True);
 				}
@@ -81,27 +87,26 @@ function bool InternalOnPreDraw(Canvas C)
 			}
 			else
 			{
-				DrawNodeHint(ONSHUD, ONSPowerCore(TempSelectedSpawn));
+				DrawNodeHint(ONSHUD, Core);
 			}
 		}
-		else if (ONSVehicleFactory(TempSelectedSpawn) != none && PRI != none && UTComp_ONSPlayerReplicationInfo(PRI) != none)
+		else if (ONSVehicleFactory(TempSelectedSpawn) != none && OPPRI != none)
 		{
-			DrawVehicleFactoryHint(UTComp_ONSPlayerReplicationInfo(PRI), ONSVehicleFactory(TempSelectedSpawn), ONSHUD);
+			DrawVehicleFactoryHint(OPPRI, ONSVehicleFactory(TempSelectedSpawn), ONSHUD);
 		}
 	}
 
 	// Answer to a vehicle spawn click: close once spawned (from Timer, not while drawing),
 	// otherwise show why for a few seconds and stay open so the player can pick again
-	if (bAwaitingVehicleSpawn && UTComp_ONSPlayerReplicationInfo(PRI) != None
-		&& UTComp_ONSPlayerReplicationInfo(PRI).VehicleSpawnResultTime >= VehicleSpawnClickTime)
+	if (bAwaitingVehicleSpawn && OPPRI != None && OPPRI.VehicleSpawnResultTime >= VehicleSpawnClickTime)
 	{
 		bAwaitingVehicleSpawn = False;
 
-		if (UTComp_ONSPlayerReplicationInfo(PRI).VehicleSpawnResult == VSR_Accepted)
+		if (OPPRI.VehicleSpawnResult == VSR_Accepted)
 			SetTimer(0.01, False);
 		else
 		{
-			VehicleSpawnFailText = VehicleSpawnFailHints[UTComp_ONSPlayerReplicationInfo(PRI).VehicleSpawnResult];
+			VehicleSpawnFailText = VehicleSpawnFailHints[OPPRI.VehicleSpawnResult];
 			VehicleSpawnFailTimeLeft = 4.0;
 		}
 	}
@@ -288,20 +293,23 @@ function bool DrawMap(Canvas C)
 	local ONSPowerCore Core;
 	local UTComp_ONSHudOnslaught ONSHUD;
 	local float HS;
+	local PlayerController PC;
+
+	PC = PlayerOwner();
 
 	// Request an update of the vehicle info, only happens here (for efficiency)
-	if (PlayerOwner().Level.TimeSeconds - LastVInfoUpdate > 3.0)
+	if (PC.Level.TimeSeconds - LastVInfoUpdate > 3.0)
 	{
-		LastVInfoUpdate = PlayerOwner().Level.TimeSeconds;
+		LastVInfoUpdate = PC.Level.TimeSeconds;
 
 		//if (ONSPlusxPlayer(PlayerOwner()) != none && !ONSPlusxPlayer(PlayerOwner()).bDebugFreezeRadar)
-        BS_xPlayer(PlayerOwner()).GetVInfoUpdate();
+        BS_xPlayer(PC).GetVInfoUpdate();
 	}
 
 	if (PRI != None)
 		Core = PRI.StartCore;
 
-	ONSHUD = UTComp_ONSHudOnslaught(PlayerOwner().myHud);
+	ONSHUD = UTComp_ONSHudOnslaught(PC.myHud);
 	HS = ONSHUD.HudScale;
 	ONSHUD.HudScale = 1.0;
 	//ONSHUD.ONSPlusDrawRadarMap(C, OnslaughtMapCenterX, OnslaughtMapCenterY, OnslaughtMapRadius, false, true);
