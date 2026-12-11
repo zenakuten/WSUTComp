@@ -7,6 +7,9 @@ var rotator savedRot;
 var vector savedVec;
 
 var float PingDT;
+// EXACT-STAMP: server, the clock when NewNet_ServerStartFire measured PingDT, added once in DoTrace
+var float StampTakenAt;
+var bool bStampPending;
 var bool bSkipNextEffect;
 var bool bUseEnhancedNetCode;
 var bool bBelievesHit;
@@ -15,19 +18,35 @@ var vector BelievedHitLocation;
 var float averdt;
 var bool bFirstGo;
 
+// COMBO-BLAST: client, the shot's DoClientTrace already showed our combo blast (sent with
+// NewNet_ServerStartFire). Server, the same flag as received, for this shot's DoTrace.
+var bool bPredictedCombo;
+
+// QUEUED-SHOT: client, StartFire queued this shot behind the other mode's refire, so
+// PlayFiring sends it when it fires (see NewNet_ShockRifle.NewNet_ClientStartFire)
+var bool bQueuedShot;
+
 function PlayFiring()
 {
    super.PlayFiring();
 
    if(Level.NetMode != NM_Client || !BS_xPlayer(Level.GetLocalPlayerController()).UseNewNet())
        return;
-   if(!bSkipNextEffect)
-       CheckFireEffect();
-   else
+   if(bSkipNextEffect)
    {
       bSkipNextEffect=false;
       Weapon.ClientStopFire(0);
    }
+   else if(bQueuedShot)
+   {
+      // QUEUED-SHOT: fires now, so send it now, then stop as an unqueued shot does
+      bQueuedShot=false;
+      NewNet_ShockRifle(Weapon).NewNet_SendStartFire(ThisModeNum);
+      bSkipNextEffect=false; // DoInstantFireEffect set it for a PlayFiring that already happened
+      Weapon.ClientStopFire(0);
+   }
+   else
+       CheckFireEffect();
 }
 
 function CheckFireEffect()
@@ -49,6 +68,9 @@ function DoTrace(Vector Start, Rotator Dir)
     local actor AltOther;
 	local vector AltHitlocation,altHitNormal,altPawnHitLocation;
 	local float f;
+    local bool bPredicted;
+    local UTComp_ShockProjectile Ball;
+    local BS_xPlayer MismatchPC;
 
 //	local vector ShockLoc;
 
@@ -56,6 +78,26 @@ function DoTrace(Vector Start, Rotator Dir)
     {
         super.DoTrace(Start,Dir);
         return;
+    }
+
+    // EXACT-STAMP: the shot fires a tick or more after the RPC measured PingDT; adding the
+    // server time since makes the rewind land on S + DT, what the client saw
+    if(bStampPending)
+    {
+        PingDT += NewNet_ShockRifle(Weapon).M.ClientTimeStamp - StampTakenAt;
+        bStampPending = false;
+    }
+
+    // COMBO-BLAST: one shot's worth
+    bPredicted = bPredictedCombo;
+    bPredictedCombo = false;
+
+    // Hit Mismatch Sound: the first segment is compared with the client's own trace
+    if(bFirstGo)
+    {
+        MismatchPC = BS_xPlayer(Instigator.Controller);
+        if(MismatchPC != None)
+            MismatchPC.bHitCounted = false;
     }
 
 	MaxRange();
@@ -184,7 +226,21 @@ function DoTrace(Vector Start, Rotator Dir)
                	if ( Other.IsA('Vehicle') || (!Other.IsA('Pawn') && !Other.IsA('HitScanBlockingVolume')) )
 					WeaponAttachment(Weapon.ThirdPersonActor).UpdateHit(Other, PawnHitLocation, HitNormal);
 
+                // COMBO-BLAST: our client already showed the blast for its own ball, so
+                // SuperExplosion skips sending it the sound and marks the blast it spawns
+                if(bPredicted && Other.Instigator == Instigator)
+                {
+                    Ball = UTComp_ShockProjectile(Other);
+                    if(Ball != None)
+                    {
+                        bPredicted = false;
+                        Ball.bComboPredicted = true;
+                    }
+                }
+
                	Other.TakeDamage(Damage, Instigator, PawnHitLocation, Momentum*X, DamageType);
+                if(Ball != None)
+                    Ball.bComboPredicted = false; // in case it survived
                 HitNormal = Vect(0,0,0);
             }
             else if ( WeaponAttachment(Weapon.ThirdPersonActor) != None )
@@ -195,6 +251,14 @@ function DoTrace(Vector Start, Rotator Dir)
             HitLocation = End;
             HitNormal = Vect(0,0,0);
 			WeaponAttachment(Weapon.ThirdPersonActor).UpdateHit(Other,PawnHitLocation,HitNormal);
+        }
+
+        // Hit Mismatch Sound: a shield reflect is left out, the client's trace doesn't test it
+        if(MismatchPC != None)
+        {
+            if(!bDoReflect)
+                MismatchPC.CheckHitMismatch(bBelievesHit, BelievedHitActor, Other);
+            MismatchPC = None;
         }
 
         SpawnBeamEffect(Start, Dir, HitLocation, HitNormal, ReflectNum);
@@ -217,8 +281,8 @@ function DoInstantFireEffect()
 {
    if(Level.NetMode == NM_Client && Instigator.IsLocallyControlled())
    {
+       bSkipNextEffect=true; // set first: DoClientTrace reads it (COMBO-BLAST)
        DoFireEffect();
-       bSkipNextEffect=true;
    }
 }
 
@@ -312,6 +376,13 @@ simulated function DoClientTrace(Vector Start, Rotator Dir)
             }
             else if ( !Other.bWorldGeometry )
             {
+                // COMBO-HIDE: our own ball, hidden until the server's combo removes it
+                // COMBO-BLAST: true when it also showed the blast, which it may only do
+                // for a shot being sent now (DoInstantFireEffect), so the flag goes with it
+                if(Other.Instigator == Instigator && NewNet_ShockProjectile(Other) != None
+                    && NewNet_ShockProjectile(Other).ClientComboHide(bSkipNextEffect))
+                    bPredictedCombo = true;
+
 				// Update hit effect except for pawns (blood) other than vehicles.
                	if (WeaponAttachment(Weapon.ThirdPersonActor) != None && (Other.IsA('Vehicle') || (!Other.IsA('Pawn') && !Other.IsA('HitScanBlockingVolume'))))
 					WeaponAttachment(Weapon.ThirdPersonActor).UpdateHit(Other, HitLocation, HitNormal);

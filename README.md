@@ -1,12 +1,44 @@
 # WSUTComp
 
-Wicked Sick UTComp
+Wicked Sick UTComp  
+Based on [UTCompOmni 1.71](https://github.com/zenakuten/UTCompOmni), which was in turn based on [UTComp 1.8c](https://github.com/Deaod/UTComp)
 
-based on [UTCompOmni 1.71](https://github.com/zenakuten/UTCompOmni) 
-which was in turn based on [UTComp 1.8c](https://github.com/Deaod/UTComp)
+[Player Guide](./Docs/client/user-guide.md) / [Server Guide](./Docs/server/server-guide.md)
 
+<br>
 
 Release Notes
+
+V35
+- Netcode
+  - Add handling for unregistered shots caused by knockback not yet reaching your client
+    - Add "Push Grace" server setting (default on) when firing fully-compensated weapons (anything except Assault Rifle, Bio, Link plasma, Minigun; the Link beam is included when "Link Beam Client Aim" is on)
+  - Add "Link Beam Client Aim" server setting (default on): each Link beam hit follows the aim and position you had on your screen; it is now fully-compensated
+  - Your own Link beam now appears the moment you press fire and disappears the moment you release, instead of having to wait a RTT (quick taps showed no beam at all)
+  - Add "Vehicle Snap" client setting under Misc tab which disables smoothing for vehicles, which reduces some delay in vehicle positions at the cost of unsmooth vehicle movement
+  - The Shock combo is now entirely client-side as a setting in the UTComp menu (default on)
+  - Immediately hide your own shock ball after completing a combo if you disable client combo above (the shock ball continued to fly even after the combo completed and got worse with higher ping)
+  - Improve timestamping for fully-compensated weapons
+- Movement
+  - Fix uneven movement at high FPS on big maps: air control that stops working along one axis, staircased air strafing, and sliding after letting go of the keys
+    - Relevant issue: https://github.com/OldUnreal/UT2004Patches/issues/392
+    - Airborne players also send far fewer move updates at high FPS, which saves server CPU and upload
+  - Add "Trim saved moves instead of clearing" server setting (default on) which drops only the oldest saved moves when a client reaches Max saved moves, instead of clearing them all and rubber banding at high FPS and ping
+- Optimizations
+  - Trim script calls in `BS_xPlayer.ServerMove`
+  - Lag-compensated shots check rewound players on foot with a direct engine check, instead of moving each one into place with collision on
+  - Use native integer math for the NewNet tick stamps, and fewer script calls when sorting out what a lag-compensated trace hit
+  - Lag-compensated shots only move a rewound player's or vehicle's collision copy into place when the shot passes near it, instead of moving every copy for every shot (most of a shot's server cost on busy Onslaught servers). This replaces the "Only Place Lag-Comp Copies Near Traces" server setting, which was off by default
+  - The Link beam skips the server's per-tick aim-assist trace when there are no bots in the game, since it only exists to warn bots
+  - Trim script calls in the server's per-tick camera calculation for players in vehicles, vehicle turrets, and on foot in first person
+  - Add "Spectator Camera Rate" server setting (default off) which works out the server-side camera of spectators and dead players watching someone 20 or 10 times a second instead of every tick (two collision traces per tick for each spectator watching a vehicle). The server only uses it to decide what to send them, so at worst something new can appear up to 1/20 or 1/10s late for spectators
+- General
+  - Remove shield overlay color on a spawned player once they fire in brightskin mode 3
+  - Fixed self-knockback failing to work after a teammate did splash damage next to your vehicle with teammate boosting disabled
+  - Fix brightskin appearance for spectators
+  - Fix Shock, Flak, and SSR aiming from the server instead of your client when holding fire after using the other fire mode before the refire interval (e.g. when clicking Shock alt, then holding primary before the refire time)
+  - Spectator voice chat: make spectators default to the Team channel instead of staying on Public when they become active players
+  - Hitsounds: add "Hit Mismatch Sound" checkbox (default off) that plays a sound if the client and server disagree on a shot (fully-compensated weapons only)
 
 V34
 - fix missing team-color material initialization for shock beams, combos, bio and flak
@@ -43,7 +75,7 @@ V33
 
 V32
 - bump utcomp and 3spn version labels to v32
-- [3374-rc3](https://github.com/OldUnreal/UT2004Patches/releases/tag/3374-rc3) fixes camera code so now the aim-related workarounds are enabled for <v3374
+- [3374-rc3](https://github.com/OldUnreal/UT2004Patches/releases/tag/3374-rc3) fixes camera code so now the aim/camera-related workarounds are only enabled for <v3374
 
 V31
 - use cached emoticon parsing in tam and freon extended scoreboards

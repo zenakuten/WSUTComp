@@ -1,11 +1,13 @@
 class UTComp_NodeDamageHook extends Actor;
 
-// One hook exists per BS_xPlayer and TriggerEvent fires every hook sharing this Tag,
-// so each hook must only report to its own Owner. Looping over all spectators here
-// used to deliver the damage once per connected player (wrong numbers and hit pitch).
+// The server's one hook for node damage (UTComp_ONSGameRules.NodeDamageHook): every
+// ONSPowerCore's TakeDamageEvent triggers it. It reports to the player who did the damage and
+// to spectators watching them. It used to be one hook per BS_xPlayer, each checking whether the
+// event was for its owner, so every event ran one Trigger call per connected player.
 function Trigger(Actor Other, Pawn EventInstigator)
 {
     local ONSPowerCore N;
+    local Controller C, InstigatorController;
     local BS_xPlayer player;
     local UTComp_ONSPlayerReplicationInfo ONSPRI;
 
@@ -16,11 +18,9 @@ function Trigger(Actor Other, Pawn EventInstigator)
     if (N == None)
         return;
 
-    player = BS_xPlayer(Owner);
-    if (player == None)
-        return;
-
-    if (EventInstigator.Controller == player)
+    InstigatorController = EventInstigator.Controller;
+    player = BS_xPlayer(InstigatorController);
+    if (player != None)
     {
         player.DamageIndicatorHit(N.AccumulatedDamage, N, EventInstigator);
         player.ClientGroupDamageSound(N.AccumulatedDamage, true);
@@ -28,16 +28,24 @@ function Trigger(Actor Other, Pawn EventInstigator)
         if (ONSPRI != None)
             ONSPRI.NodeDamagePoints += (float(N.AccumulatedDamage) / N.DamageCapacity * N.Score);
     }
-    else if (player.ViewTarget == EventInstigator && player.PlayerReplicationInfo != None
-        && player.PlayerReplicationInfo.bOnlySpectator)
+
+    for (C = Level.ControllerList; C != None; C = C.NextController)
     {
-        player.DamageIndicatorHit(N.AccumulatedDamage, N, EventInstigator);
-        player.ClientGroupDamageSound(N.AccumulatedDamage, true);
+        if (C.PlayerReplicationInfo != None && C.PlayerReplicationInfo.bOnlySpectator && C != InstigatorController)
+        {
+            player = BS_xPlayer(C);
+            if (player != None && player.ViewTarget == EventInstigator)
+            {
+                player.DamageIndicatorHit(N.AccumulatedDamage, N, EventInstigator);
+                player.ClientGroupDamageSound(N.AccumulatedDamage, true);
+            }
+        }
     }
 }
 
 defaultproperties
 {
     bHidden=true;
+    RemoteRole=ROLE_None
     Tag='UTComp_ONSNodeDamaged';
 }

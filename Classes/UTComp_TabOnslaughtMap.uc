@@ -1,8 +1,25 @@
 // ONSPlus: Coded by Shambler (Shambler__@Hotmail.com or Shambler@OldUnreal.com , ICQ:108730864)
-Class UTComp_TabOnslaughtMap extends UT2k4Tab_OnslaughtMap;
+Class UTComp_TabOnslaughtMap extends UT2k4Tab_OnslaughtMap
+	dependson(UTComp_ONSPlayerReplicationInfo);
 
 var actor SelectedSpawn;
 var float LastVInfoUpdate;
+
+// Spawn click on a vehicle: the map stays open until the server answers (ClientVehicleSpawnResult)
+var bool bAwaitingVehicleSpawn;
+var float VehicleSpawnClickTime;
+var string VehicleSpawnFailText;
+var float VehicleSpawnFailTimeLeft;
+var localized string VehicleSpawnFailTitle;
+var localized string VehicleSpawnFailHints[4]; // by EVehicleSpawnResult
+
+event Opened(GUIComponent Sender)
+{
+	Super.Opened(Sender);
+
+	bAwaitingVehicleSpawn = False;
+	VehicleSpawnFailTimeLeft = 0;
+}
 
 // Why make it so difficult to change the colour of a font...*grumbles*
 function InitComponent(GUIController MyController, GUIComponent MyOwner)
@@ -16,19 +33,25 @@ function bool InternalOnPreDraw(Canvas C)
 {
 	local UTComp_ONSHudOnslaught ONSHUD;
 	local actor TempSelectedSpawn;
+	local ONSPowerCore Core;
+	local PlayerController PC;
+	local UTComp_ONSPlayerReplicationInfo OPPRI;
 
     local plane ColorModulate;
 
     ColorModulate = C.ColorModulate;
 
-	ONSHUD = UTComp_ONSHudOnslaught(PlayerOwner().myHud);
+	// Runs every frame while the map is open: PlayerOwner() and the casts are done once
+	PC = PlayerOwner();
+	ONSHUD = UTComp_ONSHudOnslaught(PC.myHud);
     if(ONSHUD == None)
         return false;
 
+	OPPRI = UTComp_ONSPlayerReplicationInfo(PRI);
 	TempSelectedSpawn = ONSHUD.LocateSpawnArea(Controller.MouseX - OnslaughtMapCenterX + 3.5, Controller.MouseY - OnslaughtMapCenterY + 3.5, OnslaughtMapRadius);
+	Core = ONSPowerCore(TempSelectedSpawn);
 
-	if (TempSelectedSpawn == none || (ONSPowerCore(TempSelectedSpawn) != none
-		&& (ONSPowerCore(TempSelectedSpawn).CoreStage == 255 || ONSPowerCore(TempSelectedSpawn).PowerLinks.Length == 0)))
+	if (TempSelectedSpawn == none || (Core != none && (Core.CoreStage == 255 || Core.PowerLinks.Length == 0)))
 	{
 		l_HintText.Caption = "";
 		l_HelpText.Caption = "";
@@ -40,9 +63,9 @@ function bool InternalOnPreDraw(Canvas C)
 	{
 		l_TeamText.SetVisibility(False);
 
-		if (ONSPowerCore(TempSelectedSpawn) != none)
+		if (Core != none)
 		{
-			if (ONSPowerCore(TempSelectedSpawn).bUnderAttack || (ONSPowerCore(TempSelectedSpawn).CoreStage == 0 && ONSPowerCore(TempSelectedSpawn).bSevered))
+			if (Core.bUnderAttack || (Core.CoreStage == 0 && Core.bSevered))
 			{
 				DrawAttackHint();
 			}
@@ -50,10 +73,10 @@ function bool InternalOnPreDraw(Canvas C)
 			{
 				DrawSpawnHint();
 			}
-			else if (ONSPowerCore(TempSelectedSpawn).bFinalCore)
+			else if (Core.bFinalCore)
 			{
-				if (PlayerOwner() != none && PlayerOwner().PlayerReplicationInfo != none && PlayerOwner().PlayerReplicationInfo.Team != none &&
-					ONSPowerCore(TempSelectedSpawn).DefenderTeamIndex == PlayerOwner().PlayerReplicationInfo.Team.TeamIndex)
+				if (PC != none && PC.PlayerReplicationInfo != none && PC.PlayerReplicationInfo.Team != none &&
+					Core.DefenderTeamIndex == PC.PlayerReplicationInfo.Team.TeamIndex)
 				{
 					DrawCoreHint(True);
 				}
@@ -64,13 +87,38 @@ function bool InternalOnPreDraw(Canvas C)
 			}
 			else
 			{
-				DrawNodeHint(ONSHUD, ONSPowerCore(TempSelectedSpawn));
+				DrawNodeHint(ONSHUD, Core);
 			}
 		}
-		else if (ONSVehicleFactory(TempSelectedSpawn) != none && PRI != none && UTComp_ONSPlayerReplicationInfo(PRI) != none)
+		else if (ONSVehicleFactory(TempSelectedSpawn) != none && OPPRI != none)
 		{
-			DrawVehicleFactoryHint(UTComp_ONSPlayerReplicationInfo(PRI), ONSVehicleFactory(TempSelectedSpawn), ONSHUD);
+			DrawVehicleFactoryHint(OPPRI, ONSVehicleFactory(TempSelectedSpawn), ONSHUD);
 		}
+	}
+
+	// Answer to a vehicle spawn click: close once spawned (from Timer, not while drawing),
+	// otherwise show why for a few seconds and stay open so the player can pick again
+	if (bAwaitingVehicleSpawn && OPPRI != None && OPPRI.VehicleSpawnResultTime >= VehicleSpawnClickTime)
+	{
+		bAwaitingVehicleSpawn = False;
+
+		if (OPPRI.VehicleSpawnResult == VSR_Accepted)
+			SetTimer(0.01, False);
+		else
+		{
+			VehicleSpawnFailText = VehicleSpawnFailHints[OPPRI.VehicleSpawnResult];
+			VehicleSpawnFailTimeLeft = 4.0;
+		}
+	}
+
+	if (VehicleSpawnFailTimeLeft > 0)
+	{
+		VehicleSpawnFailTimeLeft -= Controller.RenderDelta;
+
+		l_TeamText.SetVisibility(False);
+		l_HelpText.Caption = VehicleSpawnFailTitle;
+		l_HintText.Caption = VehicleSpawnFailText;
+		i_HintImage.Image = None;
 	}
 
     C.ColorModulate = ColorModulate;
@@ -154,11 +202,26 @@ function bool SpawnClick(GUIComponent Sender)
 			UTComp_ONSPlayerReplicationInfo(PRI).ONSPlusTeleportTo(SelectedSpawn);
 		}
 	}
+	else if (ONSVehicleFactory(SelectedSpawn) != None)
+	{
+		// Stays open until the server answers; InternalOnPreDraw closes it or shows why not
+		VehicleSpawnClickTime = PC.Level.TimeSeconds;
+		bAwaitingVehicleSpawn = True;
+		VehicleSpawnFailTimeLeft = 0;
+		UTComp_ONSPlayerReplicationInfo(PRI).ONSPlusSetStartCore(SelectedSpawn, true, PC);
+	}
 	else
 	{
 		Controller.CloseMenu(false);
 		UTComp_ONSPlayerReplicationInfo(PRI).ONSPlusSetStartCore(SelectedSpawn, true, PC);
 	}
+}
+
+// Closes the map after a vehicle spawn click succeeded (replaces the stock Timer, which nothing
+// in this tab starts)
+function Timer()
+{
+	Controller.CloseMenu(false);
 }
 
 // Right click
@@ -230,20 +293,23 @@ function bool DrawMap(Canvas C)
 	local ONSPowerCore Core;
 	local UTComp_ONSHudOnslaught ONSHUD;
 	local float HS;
+	local PlayerController PC;
+
+	PC = PlayerOwner();
 
 	// Request an update of the vehicle info, only happens here (for efficiency)
-	if (PlayerOwner().Level.TimeSeconds - LastVInfoUpdate > 3.0)
+	if (PC.Level.TimeSeconds - LastVInfoUpdate > 3.0)
 	{
-		LastVInfoUpdate = PlayerOwner().Level.TimeSeconds;
+		LastVInfoUpdate = PC.Level.TimeSeconds;
 
 		//if (ONSPlusxPlayer(PlayerOwner()) != none && !ONSPlusxPlayer(PlayerOwner()).bDebugFreezeRadar)
-        BS_xPlayer(PlayerOwner()).GetVInfoUpdate();
+        BS_xPlayer(PC).GetVInfoUpdate();
 	}
 
 	if (PRI != None)
 		Core = PRI.StartCore;
 
-	ONSHUD = UTComp_ONSHudOnslaught(PlayerOwner().myHud);
+	ONSHUD = UTComp_ONSHudOnslaught(PC.myHud);
 	HS = ONSHUD.HudScale;
 	ONSHUD.HudScale = 1.0;
 	//ONSHUD.ONSPlusDrawRadarMap(C, OnslaughtMapCenterX, OnslaughtMapCenterY, OnslaughtMapRadius, false, true);
@@ -258,6 +324,11 @@ function bool DrawMap(Canvas C)
 
 defaultproperties
 {
+	VehicleSpawnFailTitle="Can't spawn at this vehicle"
+	VehicleSpawnFailHints(1)="It has been taken or destroyed. Choose another spawn point."
+	VehicleSpawnFailHints(2)="Its node is under attack. Choose another spawn point."
+	VehicleSpawnFailHints(3)="Every spawn point near it is blocked. Choose another spawn point."
+
 	Begin Object Class=GUILabel Name=HelpText
 		TextAlign=TXTA_Left
 		TextColor=(B=255,G=255,R=255)

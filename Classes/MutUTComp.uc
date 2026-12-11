@@ -92,6 +92,8 @@ var config bool bKeepMomentumOnLanding;
 
 // warping fix stuff
 var config int MaxSavedMoves;
+// MOVE-TRIM: past MaxSavedMoves, clients free only their oldest saved moves instead of all of them
+var config bool bTrimSavedMoves; // MOVE-TRIM
 var config float NetMoveDelta;
 var config float MaxResponseTime;
 var config bool bMoveErrorAccumFix;
@@ -119,10 +121,18 @@ var config bool bUseDefaultScoreboardColor;
 var config float PawnCollisionHistoryLength;
 var config bool bLimitLinkBeamTraces;
 var config float LinkBeamTraceInterval;
-var config bool bPlaceCopiesNearTracesOnly;
 var config bool bSinglePassTimeTravelTrace;
+// PUSH-GRACE: keep a NewNet shot's client fire start when a push its client hadn't seen
+// yet explains the gap, see IsReasonableFireStart
+var config bool bPushedFireStartGrace; // PUSH-GRACE
+// LINK-AIM: the client sends each link beam hit with its own aim, fire start and stamp,
+// see NewNet_LinkGun.NewNet_ServerBeamHit
+var config bool bClientLinkBeamHits; // LINK-AIM
 var config byte VehicleUpdateMode;
 var config byte SpectatorUpdateRate;
+// SPEC-CAM: per second; how often the server recomputes a spectator's camera, see
+// BS_xPlayer.SpectatorCameraInterval. 0 = stock (every tick).
+var config byte SpectatorCameraRate; // SPEC-CAM
 var config array<string> IgnoredHitSounds;
 
 var config bool bNoTeamBoosting;
@@ -137,6 +147,9 @@ var config int StartingArmor;
 var config bool bUseLinkMesh;
 
 var config bool bSpectatorVoiceChat;
+
+// LEAVE-LOGOUT: log a player out when their leave request arrives, see BS_xPlayer.LeaveGameNow
+var config bool bInstantLeaveLogout; // LEAVE-LOGOUT
 
 var bool bDemoStarted;
 var bool bEnableDoubleDamageVoting;
@@ -190,6 +203,12 @@ var FakeProjectileManager FPM;
 
 const AVERDT_SEND_PERIOD = 4.00;
 var float LastReplicatedAverDT;
+
+// PUSH-GRACE, see IsReasonableFireStart. The slack covers the server's correction
+// throttle (180/NetSpeed s), the tick before the correction is sent and a client frame.
+// The cap bounds how far from the server's eye a claimed fire start may be.
+const PUSH_GRACE_SLACK = 0.05; // PUSH-GRACE
+const PUSH_GRACE_MAX = 160.0;  // PUSH-GRACE
 
 // newnet 
 var class<weapon> WeaponClasses[13];
@@ -515,7 +534,8 @@ function SetupWhitelist()
 function ModifyPlayer(Pawn Other)
 {
     local inventory inv;
-    local int i;
+    local int i, TeamNum;
+    local UTComp_ONSPlayerReplicationInfo ONSPRI;
 
     if(xPawn(other) != None)
     {
@@ -578,20 +598,22 @@ function ModifyPlayer(Pawn Other)
 
     Super.ModifyPlayer(Other);
 
-    if (ONSOnslaughtGame(Level.Game) != none && Other != none && Other.PlayerReplicationInfo != none && UTComp_ONSPlayerReplicationInfo(Other.PlayerReplicationInfo) != none)
+    // ONS (ONSGameRules exists only there): fill the player's vehicle list once per team
+    if (ONSGameRules != None && Other != none)
 	{
-		if (UTComp_ONSPlayerReplicationInfo(Other.PlayerReplicationInfo).MutatorOwner == none)
-			UTComp_ONSPlayerReplicationInfo(Other.PlayerReplicationInfo).MutatorOwner = self;
-
-		if (!UTComp_ONSPlayerReplicationInfo(Other.PlayerReplicationInfo).bInitializedVSpawnList
-			|| UTComp_ONSPlayerReplicationInfo(Other.PlayerReplicationInfo).LastInitialiseTeam != Other.GetTeamNum())
+		ONSPRI = UTComp_ONSPlayerReplicationInfo(Other.PlayerReplicationInfo);
+		if (ONSPRI != none)
 		{
-            if(ONSGameRules != None)
-            {
-                ONSGameRules.InitialiseVehicleSpawnList(UTComp_ONSPlayerReplicationInfo(Other.PlayerReplicationInfo));
-            }
-			UTComp_ONSPlayerReplicationInfo(Other.PlayerReplicationInfo).bInitializedVSpawnList = True;
-			UTComp_ONSPlayerReplicationInfo(Other.PlayerReplicationInfo).LastInitialiseTeam = Other.GetTeamNum();
+			if (ONSPRI.MutatorOwner == none)
+				ONSPRI.MutatorOwner = self;
+
+			TeamNum = Other.GetTeamNum();
+			if (!ONSPRI.bInitializedVSpawnList || ONSPRI.LastInitialiseTeam != TeamNum)
+			{
+				ONSGameRules.InitialiseVehicleSpawnList(ONSPRI);
+				ONSPRI.bInitializedVSpawnList = True;
+				ONSPRI.LastInitialiseTeam = TeamNum;
+			}
 		}
     }
 }
@@ -676,20 +698,15 @@ function ListPawns()
 }
 
 // Lag compensation for the NewNet weapons. Rewinds every collision copy except
-// the shooter's (traces ignore it) to Delta seconds ago and moves it into place
-// with collision on. With bPlaceCopiesNearTracesOnly, that last step is left to
-// TimeTravelTrace, for only the copies a trace can reach.
+// the shooter's (traces ignore it) to Delta seconds ago. Moving a copy into place
+// with collision on is left to TimeTravelTrace, for only the copies a trace can reach.
 function TimeTravelCopies(float Delta, Pawn Shooter)
 {
     local PawnCollisionCopy C;
 
     for(C = PCC; C != None; C = C.Next)
         if(C.CopiedPawn != Shooter)
-        {
             C.TimeTravelPawn(Delta);
-            if(!bPlaceCopiesNearTracesOnly && C.bPendingPlace)
-                C.Place();
-        }
 }
 
 function UnTimeTravelCopies()
@@ -708,19 +725,27 @@ function Actor TimeTravelTrace(Actor Tracer, Pawn Shooter, out vector HitLocatio
     local Actor Other;
     local vector Dir, NewEnd, CopyHitLocation, CopyHitNormal;
     local float DirSizeSq;
+    local bool bCopyInHash;
+    local vector BestNormal;
 
-    if(bPlaceCopiesNearTracesOnly)
+    // Cylinder copies (players on foot) are never moved or given collision. After the
+    // usual passes find where the shot stops, each rewound one is tested with
+    // TraceThisActor up to that point, and the nearest hit wins. Mesh copies (vehicles)
+    // go through placement, for only those this trace passes near, and the TraceActors
+    // passes.
+    Dir = End - Start;
+    DirSizeSq = Dir dot Dir;
+    for(C = PCC; C != None; C = C.Next)
     {
-        Dir = End - Start;
-        DirSizeSq = Dir dot Dir;
-        for(C = PCC; C != None; C = C.Next)
-            if(C.bPendingPlace)
-                C.PlaceNear(Start, Dir, DirSizeSq);
+        if(C.bPendingPlace && !C.bNativeTrace)
+            C.PlaceNear(Start, Dir, DirSizeSq);
+        if(C.bCollideActors)
+            bCopyInHash = true;
     }
 
+    // Where the shot stops, against anything including placed mesh copies
     HitLocation = vect(0,0,0);
     HitNormal = vect(0,0,0);
-
     if(bSinglePassTimeTravelTrace)
     {
         // Hits come back nearest first, so the first copy in front of anything
@@ -737,61 +762,114 @@ function Actor TimeTravelTrace(Actor Tracer, Pawn Shooter, out vector HitLocatio
                 break;
             Other = None;
         }
-        return Other;
+    }
+    else
+    {
+        // First find where the shot stops against anything that isn't lag
+        // compensated, then look for a placed copy in front of that point
+        foreach Tracer.TraceActors(class'Actor', Other, HitLocation, HitNormal, End, Start)
+        {
+            if(Other.bWorldGeometry || ((Other.bBlockActors || Other.bProjTarget) && !IsPredicted(Other)))
+                break;
+            Other = None;
+        }
+        // Only placed mesh copies can be in the collision hash
+        if(bCopyInHash)
+        {
+            if(Other != None)
+                NewEnd = HitLocation;
+            else
+                NewEnd = End;
+            // TraceActors runs this body for every hit, not just copies; for other
+            // hits C keeps its last value (None at first), so check it
+            foreach Tracer.TraceActors(class'PawnCollisionCopy', C, CopyHitLocation, CopyHitNormal, NewEnd, Start)
+            {
+                if(C != None && C.CopiedPawn != None && C.CopiedPawn != Shooter)
+                {
+                    Other = C;
+                    HitLocation = CopyHitLocation;
+                    HitNormal = CopyHitNormal;
+                    break;
+                }
+            }
+        }
     }
 
-    // First find where the shot stops against anything that isn't lag
-    // compensated, then look for a copy in front of that point
-    foreach Tracer.TraceActors(class'Actor', Other, HitLocation, HitNormal, End, Start)
-    {
-        if(Other.bWorldGeometry || ((Other.bBlockActors || Other.bProjTarget) && !IsPredicted(Other)))
-            break;
-        Other = None;
-    }
+    // Rewound cylinder copies in front of that. Each hit shortens the line,
+    // so the last one found is the nearest.
     if(Other != None)
         NewEnd = HitLocation;
     else
         NewEnd = End;
-
-    foreach Tracer.TraceActors(class'PawnCollisionCopy', C, CopyHitLocation, CopyHitNormal, NewEnd, Start)
-    {
-        if(C != None && C.CopiedPawn != None && C.CopiedPawn != Shooter)
+    for(C = PCC; C != None; C = C.Next)
+        if(C.bPendingPlace && C.bNativeTrace && C.CopiedPawn != None && C.CopiedPawn != Shooter
+            && C.NativeTrace(CopyHitLocation, CopyHitNormal, Start, NewEnd))
         {
             HitCopy = C;
-            break;
+            NewEnd = CopyHitLocation;
+            BestNormal = CopyHitNormal;
         }
-    }
     if(HitCopy == None)
         return Other;
-
-    HitLocation = CopyHitLocation;
-    HitNormal = CopyHitNormal;
+    // Callers map the hit onto the real pawn with CopiedPawn.Location -
+    // Location, so move just this copy there. Collision stays off, which makes
+    // the move skip the hash and the encroachment check.
+    HitCopy.SetLocation(HitCopy.PendingLocation);
+    HitLocation = NewEnd;
+    HitNormal = BestNormal;
     return HitCopy;
 }
 
-static function bool IsPredicted(actor A)
+// Runs for every hit in the TraceActors loops: final skips the by-name function
+// lookup, and one cast replaces each IsA + cast pair
+static final function bool IsPredicted(actor A)
 {
-   if(A == none || A.IsA('xPawn'))
+   local Vehicle V;
+
+   if(A == none || xPawn(A) != None)
        return true;
    //Fix up vehicle a bit, we still wanna predict if its in the list w/o a driver
-   if((A.IsA('Vehicle') && Vehicle(A).Driver!=None))
-       return true;
-   return false;
+   V = Vehicle(A);
+   return V != None && V.Driver != None;
 }
 
 // Whether a NewNet shot may start from the eye position V its client sent. The
 // client's eye is smoothed (steps, crouching, view bob) and the server's isn't, so
-// the height is judged against the range a smoothed eye can be in.
-final function bool IsReasonableFireStart(Pawn P, vector V)
+// the height is judged against the range a smoothed eye can be in. ClientLag is the
+// shot's uncapped rewind time (PingDT), about the shooter's round trip.
+final function bool IsReasonableFireStart(Pawn P, vector V, float ClientLag)
 {
     local vector D;
+    local UTComp_xPawn X;  // PUSH-GRACE
+    local float Extra;     // PUSH-GRACE
 
     if(P == None)
         return true;
 
     D = V - P.Location;
     D.Z -= P.BaseEyeHeight;
-    return D.X*D.X + D.Y*D.Y < 1250.0 && Abs(D.Z) < 50.0;
+    if(D.X*D.X + D.Y*D.Y < 1250.0 && Abs(D.Z) < 50.0)
+        return true;
+
+    // PUSH-GRACE: a hit that reached the server first pushed the shooter (and put a
+    // walking pawn in falling physics, which drops its dodges and most of its control).
+    // The client only learns of it from the position correction, about one round trip
+    // later, so a shot fired meanwhile starts where the client was without the push.
+    // Allow for the drift since the push began, if the client can't have been corrected
+    // yet and the start is in sight of the server's eye.
+    if(!bPushedFireStartGrace)                                                      // PUSH-GRACE
+        return false;                                                               // PUSH-GRACE
+    X = UTComp_xPawn(P);                                                            // PUSH-GRACE
+    if(X == None || Level.TimeSeconds - X.NewNetPushLast > ClientLag + AverDT + PUSH_GRACE_SLACK) // PUSH-GRACE
+        return false;                                                               // PUSH-GRACE
+    Extra = FMin((Level.TimeSeconds - X.NewNetPushStart)                            // PUSH-GRACE
+        * (X.NewNetPushSpeed + X.DodgeSpeedFactor * X.GroundSpeed), PUSH_GRACE_MAX); // PUSH-GRACE
+    if(Abs(D.Z) >= 50.0 + Extra)                                                    // PUSH-GRACE
+        return false;                                                               // PUSH-GRACE
+    Extra += 35.36;                                                                 // PUSH-GRACE
+    if(D.X*D.X + D.Y*D.Y >= Extra*Extra)                                            // PUSH-GRACE
+        return false;                                                               // PUSH-GRACE
+    return FastTrace(V, P.Location + P.BaseEyeHeight * vect(0,0,1));               // PUSH-GRACE
 }
 
 
@@ -896,7 +974,7 @@ simulated function Tick(float DeltaTime)
 {
     local PlayerController PC;
     local Mutator M;
-    local int x, i;
+    local int x;
     local rotator R;
     local Pawn P;
 
@@ -923,7 +1001,7 @@ simulated function Tick(float DeltaTime)
 
             ClientTimeStamp+=DeltaTime;
             counter+=1;
-            StampArray[counter%256] = ClientTimeStamp;
+            StampArray[counter & 255] = ClientTimeStamp; // & is native int math; % is float-only
             AverDT = (9.0*AverDT + DeltaTime) * 0.1;
 
             // Send the tick count to clients in the rotation of the TimeStamp pawn
@@ -936,9 +1014,8 @@ simulated function Tick(float DeltaTime)
                 countercontroller.Possess(P);
             }
 
-            R.Yaw = (counter%256)*256;
-            i=counter/256;
-            R.Pitch = i*256;
+            R.Yaw = (counter & 255) << 8;
+            R.Pitch = counter & ~255; // (counter/256)*256
 
             if(countercontroller.Pawn != None)
                 countercontroller.Pawn.SetRotation(R);
@@ -990,9 +1067,9 @@ simulated function Tick(float DeltaTime)
         Disable('Tick');
 }
 
-simulated function float GetStamp(int stamp)
+simulated final function float GetStamp(int stamp)
 {
-   return StampArray[stamp%256];
+   return StampArray[stamp & 255]; // also keeps a bad (negative) client stamp in range
 }
 
 function ReplacePawnAndPC()
@@ -1064,6 +1141,8 @@ function SpawnReplicationClass()
     RepInfo.bKeepMomentumOnLanding = bKeepMomentumOnLanding;
 
     RepInfo.MaxSavedMoves = MaxSavedMoves;
+    RepInfo.bTrimSavedMoves = bTrimSavedMoves; // MOVE-TRIM
+    RepInfo.bClientLinkBeamHits = bClientLinkBeamHits; // LINK-AIM
     RepInfo.NetMoveDelta = NetMoveDelta;
     RepInfo.MaxResponseTime = MaxResponseTime;
     // ServerMove() clamps with the instance value, which PlayerController.PostBeginPlay() copies
@@ -1073,6 +1152,12 @@ function SpawnReplicationClass()
     RepInfo.MoveErrorAccumFixValue = MoveErrorAccumFixValue;
     RepInfo.VehicleUpdateMode = Min(VehicleUpdateMode, 2);
     RepInfo.SpectatorUpdateRate = SpectatorUpdateRate;
+    // SPEC-CAM: server only, and never on a listen server, whose own player is drawn
+    // from the same function. Set every map so an old value never lingers.
+    if (Level.NetMode == NM_DedicatedServer && SpectatorCameraRate > 0)                  // SPEC-CAM
+        class'BS_xPlayer'.default.SpectatorCameraInterval = 1.0 / SpectatorCameraRate;    // SPEC-CAM
+    else                                                                                  // SPEC-CAM
+        class'BS_xPlayer'.default.SpectatorCameraInterval = 0;                            // SPEC-CAM
     RepInfo.SlopeClearance = FClamp(SlopeClearance, 0.0, 1.0);
 
     RepInfo.bLimitTaunts = bLimitTaunts;
@@ -1085,6 +1170,7 @@ function SpawnReplicationClass()
 	RepInfo.bDisableCameraShake = bDisableCameraShake;
 	RepInfo.bAllowTerrainDodge = bAllowTerrainDodge;
     RepInfo.bSpectatorVoiceChat = bSpectatorVoiceChat;
+    RepInfo.bInstantLeaveLogout = bInstantLeaveLogout; // LEAVE-LOGOUT
 
     for(i=0; i<VotingGametype.Length && i<ArrayCount(RepInfo.VotingNames); i++)
         RepInfo.VotingNames[i]=VotingGametype[i].GameTypeName;
@@ -1937,6 +2023,7 @@ static function FillPlayInfo (PlayInfo PlayInfo)
     PlayInfo.AddSetting("UTComp Settings", "bShowSpawnsDuringWarmup", "Show Spawns during Warmup", security, weight,"Check");
     PlayInfo.AddSetting("UTComp Settings", "bEnableEmoticons", "Enable Emoticons", security, weight,"Check");
     PlayInfo.AddSetting("UTComp Settings", "bSpectatorVoiceChat", "Spectator voice chat", security, weight,"Check");
+    PlayInfo.AddSetting("UTComp Settings", "bInstantLeaveLogout", "Remove leaving players instantly", security, weight,"Check"); // LEAVE-LOGOUT
     PlayInfo.AddSetting("UTComp Settings", "bFastWeaponSwitch", "Fast weapon switch", security, weight,"Check");
     PlayInfo.AddSetting("UTComp Settings", "bAllowColorWeapons", "Enable color weapons", security, weight,"Check");
     PlayInfo.AddSetting("UTComp Settings", "bNoTeamBoosting", "Teammates can't knock you around with weapons", security, weight,"Check");
@@ -1958,10 +2045,12 @@ static function FillPlayInfo (PlayInfo PlayInfo)
     PlayInfo.AddSetting("UTComp NewNet", "PawnCollisionHistoryLength", "NewNet Pawn Collision History Length (0.35)", security, weight, "Text","0;0.0:1000",,False,False);
     PlayInfo.AddSetting("UTComp NewNet", "bLimitLinkBeamTraces", "Limit Link Beam Lag-Comp Traces", security, weight, "Check");
     PlayInfo.AddSetting("UTComp NewNet", "LinkBeamTraceInterval", "Link Beam Lag-Comp Trace Interval (0.020)", security, weight, "Text","0;0.0:1.0",,False,False);
-    PlayInfo.AddSetting("UTComp NewNet", "bPlaceCopiesNearTracesOnly", "Only Place Lag-Comp Copies Near Traces", security, weight, "Check");
     PlayInfo.AddSetting("UTComp NewNet", "bSinglePassTimeTravelTrace", "Single-Pass Lag-Comp Traces", security, weight, "Check");
+    PlayInfo.AddSetting("UTComp NewNet", "bPushedFireStartGrace", "Push Grace", security, weight, "Check"); // PUSH-GRACE
+    PlayInfo.AddSetting("UTComp NewNet", "bClientLinkBeamHits", "Link Beam Client Aim", security, weight, "Check"); // LINK-AIM
     PlayInfo.AddSetting("UTComp NewNet", "VehicleUpdateMode", "Vehicle Update Rate", security, weight, "Select", "0;Off (stock);1;Move rate, stock while firing;2;Move rate");
     PlayInfo.AddSetting("UTComp NewNet", "SpectatorUpdateRate", "Spectator Update Rate", security, weight, "Select", "0;Off (stock);50;50 per second;20;20 per second;10;10 per second");
+    PlayInfo.AddSetting("UTComp NewNet", "SpectatorCameraRate", "Spectator Camera Rate", security, weight, "Select", "0;Off (stock);20;20 per second;10;10 per second"); // SPEC-CAM
     PlayInfo.AddSetting("UTComp NewNet", "MinNetSpeed", "Minimum NetSpeed for Clients",255, weight, "Text","0;0:100000000",);
     PlayInfo.AddSetting("UTComp NewNet", "MaxNetSpeed", "Maximum NetSpeed for Clients",255, weight, "Text","0;0:100000000",);
 
@@ -1979,6 +2068,7 @@ static function FillPlayInfo (PlayInfo PlayInfo)
     PlayInfo.AddSetting("UTComp Movement", "bKeepMomentumOnLanding", "UTComp style gliding movement", security, weight,"Check");
     PlayInfo.AddSetting("UTComp Movement", "NetMoveDelta", "How often clients send move updates (default 0.011)", security, weight, "Text","0.011;0.001:0.022",,False,False);
     PlayInfo.AddSetting("UTComp Movement", "MaxSavedMoves", "Max saved moves for warp fix (default 300)", security, weight, "Text","300;100:750",,False,False);
+    PlayInfo.AddSetting("UTComp Movement", "bTrimSavedMoves", "Trim saved moves instead of clearing", security, weight, "Check"); // MOVE-TRIM
     PlayInfo.AddSetting("UTComp Movement", "MaxResponseTime", "delay for client move update (default 0.125)", security, weight, "Text","0.125;0.001:0.250",,False,False);
     PlayInfo.AddSetting("UTComp Movement", "bMoveErrorAccumFix", "use move accum fix (default false)", security, weight, "Check");
     PlayInfo.AddSetting("UTComp Movement", "MoveErrorAccumFixValue", "move accum fix value (default 0.009)", security, weight, "Text", "0.009:0.001:0.018",,false, false);
@@ -2029,6 +2119,7 @@ static event string GetDescriptionText(string PropName)
         case "bShowSpawnsDuringWarmup": return "Show spawn points during warmup by spawning dummies on every one of them";
         case "bEnableEmoticons": return "Enable emoticons";
         case "bSpectatorVoiceChat": return "Stock UT2004 keeps anyone who connects as a spectator out of voice chat. With this on, spectators join the Public channel and talk on it, and coaches (SpecLockRed/SpecLockBlue) also join their team's channel and talk on that. Spectators also get the talk meter and talker portraits on their HUD, and their speech menu key opens a voice chat menu. Changes apply from the next map. (default off)";
+        case "bInstantLeaveLogout": return "When a player leaves with Disconnect, Reconnect, Exit or Quit, they are removed from the game as soon as the server hears they are leaving: their pawn dies as in a normal disconnect, the 'left the server' message shows, and their scoreboard entry, slot and name are freed. Off: they stay in the game for up to 5 seconds while the engine waits for their connection to close. Changes apply from the next map. (default on)"; // LEAVE-LOGOUT
         case "bFastWeaponSwitch": return "Enable UT2003 style fast weapon switch";
         case "bAllowColorWeapons": return "Enable color weapons";
         case "bNoTeamBoosting": return "Teammates can't knock you around with weapons";
@@ -2048,10 +2139,12 @@ static event string GetDescriptionText(string PropName)
         case "PawnCollisionHistoryLength": return "Seconds of position history the server keeps per player for rewinding hits. Shooters with more ping than this (0.35 = 350 ms) are only compensated up to this amount. Higher values cost a little memory and CPU per player. (default 0.35)";
         case "bLimitLinkBeamTraces": return "Between hits, the link beam reuses its last lag-compensated trace for up to the trace interval instead of tracing every server tick. Hits always get a fresh trace. (default off)";
         case "LinkBeamTraceInterval": return "Seconds between lag-compensated link beam traces between hits. Higher saves more CPU; lower keeps linking and other players' view of the beam closer to every tick. (default 0.020)";
-        case "bPlaceCopiesNearTracesOnly": return "Only moves rewound players into place (with collision on) when a lag-compensated trace passes close enough to hit them, instead of moving every player for every shot. Same hits; saves most of the per-shot engine work on busy servers. (default off)";
         case "bSinglePassTimeTravelTrace": return "Finds lag-compensated hits with one engine trace instead of two, saving a trace per shot and per projectile catch-up step. Same hits; hit locations on rewound players can differ only in the last decimal places. (default off)";
-        case "VehicleUpdateMode": return "How often players in vehicles send their controls and aim to the server. Off is stock: drivers send every frame (about 20 KB/s at 460 fps) and passengers every second frame (about 14 KB/s). The move rate modes send at the NetMoveDelta rate, about 4-5 KB/s, and immediately whenever a fire button changes, or for drivers throttle, steering, jump or crouch, and for passengers crouch. 'Stock while firing' keeps the stock rate while a fire button is held, so held fire aims exactly as with Off. 'Move rate' keeps the lower rate while firing too, so shots fired while turning use aim up to one NetMoveDelta older. (default off)";
-        case "SpectatorUpdateRate": return "How often spectators send their camera to the server while it is still: watching, following a player, or waiting for the match. Stock sends every second frame, about 13 KB/s at 460 fps; 50, 20 and 10 per second are about 3, 1.5 and 1 KB/s. Stock already keeps only the newest of these moves, so the only effect is that the server gets the spectator's view a little later, which it only uses to pick what is in view when spectating from behind. A spectator flying the camera keeps the stock rate. (default off)";
+        case "bPushedFireStartGrace": return "A shot fired just as an enemy's hit pushes you still starts where you were on your screen, instead of from where the push already moved you on the server, so trades where both shots hit register for both players. Off: such shots fire from the pushed position and often miss. Applies to shock, super shock, lightning gun, classic sniper, rockets and flak, and the link beam when Link Beam Client Aim is on. (default on)"; // PUSH-GRACE
+        case "bClientLinkBeamHits": return "Link beam damage follows the aim and position you had on your screen when each hit happened, instead of the server's slightly older copy of your view. Fixes the beam trailing strafing targets and the first hit after a flick. Turn on Limit Link Beam Lag-Comp Traces with it: then each hit's trace replaces a tick trace, otherwise each hit costs one extra lag-compensated trace. Off: the server aims each hit itself. (default on)"; // LINK-AIM
+        case "VehicleUpdateMode": return "How often players in vehicles send their controls and aim to the server. Off is stock: drivers send every frame (about 20 KB/s at 460 FPS) and passengers every second frame (about 14 KB/s). The move rate modes send at the NetMoveDelta rate, about 4-5 KB/s, and immediately whenever a fire button changes, or for drivers throttle, steering, jump or crouch, and for passengers crouch. 'Stock while firing' keeps the stock rate while a fire button is held, so held fire aims exactly as with Off. 'Move rate' keeps the lower rate while firing too, so shots fired while turning use aim up to one NetMoveDelta older. (default off)";
+        case "SpectatorUpdateRate": return "How often spectators send their camera to the server while it is still: watching, following a player, or waiting for the match. Stock sends every second frame, about 13 KB/s at 460 FPS; 50, 20 and 10 per second are about 3, 1.5 and 1 KB/s. Stock already keeps only the newest of these moves, so the only effect is that the server gets the spectator's view a little later, which it only uses to pick what is in view when spectating from behind. A spectator flying the camera keeps the stock rate. (default off)";
+        case "SpectatorCameraRate": return "How often the server works out the camera of each spectator, and of each dead player waiting to respawn, when they watch a player or vehicle. The server only uses it to pick what to send them; their screen is drawn from their own camera either way. Stock works it out every server tick, which for a vehicle in behind view costs two collision traces; 20 or 10 per second save most of that. In between, the server moves the last camera along with the player being watched, so after the watched view turns, something that only the new camera angle reveals can show up to 1/20 or 1/10 s later for the spectator. Players who are alive see no difference. (default off)"; // SPEC-CAM
         
         case "NodeIsolateBonusPct": return "Power Node Isolate Bonus Pct (20)";
         case "VehicleHealScore": return "Vehicle Heal Score (200)";
@@ -2065,10 +2158,11 @@ static event string GetDescriptionText(string PropName)
         case "bKeepMomentumOnLanding": return "UTComp style gliding movement";
         case "NetMoveDelta": return "How often clients send move updates, lower is faster (default 0.011)";
         case "MaxSavedMoves": return "Maximum saved moves for warping fix (default 300)";
+        case "bTrimSavedMoves": return "When a client's move history reaches Max saved moves, only its oldest moves are dropped, so the server's next position check still finds its move and nothing snaps. Off: the whole history is cleared, and the player snaps back and forward (rubber banding) at very high FPS and ping. No difference while the history stays under the limit. (default on)"; // MOVE-TRIM
         case "MaxResponseTime": return "server delay for client move update before setting position (default 0.125)";
         case "bMoveErrorAccumFix": return "use server define movement accumulation (default false)";
         case "MoveErrorAccumFixValue": return "server defined movement accumulation value (default 0.009)";
-        case "SlopeClearance": return "Keeps players this far (uu) off steep ramps and terrain they slide on, so high fps can't sink them in (stuck on BSP/meshes, falling through terrain). Larger gaps let air control work next to slopes at very high fps. 0 disables. (default 0.1)";
+        case "SlopeClearance": return "Keeps players this far (uu) off steep ramps and terrain they slide on, so high FPS can't sink them in (stuck on BSP/meshes, falling through terrain). Larger gaps let air control work next to slopes at very high FPS. 0 disables. (default 0.1)";
         case "StartingHealth": return "Starting health of players (100)";
         case "StartingArmor": return "Starting armor of players (0)";
         case "bUseLinkMesh": return "Use linkmesh logic for vehicle netcode (true)";
@@ -2253,10 +2347,10 @@ function InitStatsOverride()
 
 defaultproperties
 {
-     FriendlyName="Wicked Sick UTComp V34"
+     FriendlyName="Wicked Sick UTComp V35"
      FriendlyVersionPrefix="UTComp Version"
      FriendlyVersionName="Wicked Sick"
-     FriendlyVersionNumber="V34"
+     FriendlyVersionNumber="V35"
      Description="A mutator for warmup, brightskins, hitsounds, enhanced netcode, adjustable player scoring and various other features."
      bNetTemporary=True
      bAlwaysRelevant=True
@@ -2330,11 +2424,16 @@ defaultproperties
      PawnCollisionHistoryLength=0.35
      bLimitLinkBeamTraces=False
      LinkBeamTraceInterval=0.020
-     bPlaceCopiesNearTracesOnly=false
      bSinglePassTimeTravelTrace=false
+     // PUSH-GRACE
+     bPushedFireStartGrace=true
+     bClientLinkBeamHits=true // LINK-AIM
      VehicleUpdateMode=0
      SpectatorUpdateRate=0
+     SpectatorCameraRate=0 // SPEC-CAM
      bSpectatorVoiceChat=False
+     // LEAVE-LOGOUT
+     bInstantLeaveLogout=True
 
      //original weapons
      WeaponClassNames(0)="XWeapons.ShockRifle"
@@ -2502,6 +2601,8 @@ defaultproperties
 
      bKeepMomentumOnLanding=true
      MaxSavedMoves=750
+     // MOVE-TRIM
+     bTrimSavedMoves=true
      NetMoveDelta=0.011
      MaxResponseTime=0.125000
      bMoveErrorAccumFix=false

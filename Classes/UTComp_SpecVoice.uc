@@ -221,6 +221,7 @@ function PostRender(Canvas C)
         bMenuOpen = false;
         return;
     }
+    PC.bSpecVoiceWatched = true; // see BS_xPlayer.AutoJoinVoiceChat
 
     OldStyle = C.Style;
     C.Style = 5; // STY_Alpha; ERenderStyle belongs to Actor

@@ -6,11 +6,6 @@ var TimeStamp_Pawn T;
 var MutUTComp M;
 var float LastDT;
 
-// A NewNet shot the server's refire timer is holding back, see ServerStartFire
-var bool bNewNetDelayed;
-var byte DelayedMode;
-var float DelayStamp;
-
 struct ReplicatedRotator
 {
     var int Yaw;
@@ -27,7 +22,7 @@ struct ReplicatedVector
 replication
 {
     reliable if( Role<ROLE_Authority )
-        NewNet_ServerStartFire,NewNet_OldServerStartFire;
+        NewNet_ServerStartFire;
     unreliable if(bDemoRecording)
         SpawnBeamEffect;
 }
@@ -44,9 +39,10 @@ function DisableNet()
 // Forgets the aim and position a client sent for a shot that hasn't fired
 function ClearClientAim()
 {
-    bNewNetDelayed = false;
+    NewNet_SuperShockBeamFire(FireMode[0]).bStampPending = false; // EXACT-STAMP
     NewNet_SuperShockBeamFire(FireMode[0]).bUseReplicatedInfo = false;
     NewNet_SuperShockBeamFire(FireMode[0]).bUseReplicatedRot = false;
+    NewNet_SuperShockBeamFire(FireMode[1]).bStampPending = false;
     NewNet_SuperShockBeamFire(FireMode[1]).bUseReplicatedInfo = false;
     NewNet_SuperShockBeamFire(FireMode[1]).bUseReplicatedRot = false;
 }
@@ -60,20 +56,6 @@ simulated function BringUp(optional Weapon PrevWeapon)
     Super.BringUp(PrevWeapon);
 }
 
-// The engine starts a held-back shot through here (AWeapon::TickAuthoritative) once
-// the refire timer allows. A NewNet shot keeps what its client sent, and its rewind
-// grows by the time it waited, so it still goes back to when the client fired.
-function ServerStartFire(byte Mode)
-{
-    Super.ServerStartFire(Mode);
-
-    if(bNewNetDelayed && Mode == DelayedMode && !FireMode[Mode].bServerDelayStartFire)
-    {
-        bNewNetDelayed = false;
-        NewNet_SuperShockBeamFire(FireMode[Mode]).PingDT += M.ClientTimeStamp - DelayStamp;
-    }
-}
-
 //// client only ////
 simulated event ClientStartFire(int Mode)
 {
@@ -85,6 +67,35 @@ simulated event ClientStartFire(int Mode)
 
 simulated event NewNet_ClientStartFire(int Mode)
 {
+    local NewNet_SuperShockBeamFire BF;
+
+    if ( Pawn(Owner).Controller.IsInState('GameEnded') || Pawn(Owner).Controller.IsInState('RoundEnded') )
+        return;
+    if (Role < ROLE_Authority)
+    {
+        if (AltReadyToFire(Mode) && StartFire(Mode))
+        {
+            // QUEUED-SHOT: still not ready after StartFire means it took the other mode's later
+            // NextFireTime (both modes are exclusive), e.g. one mode pressed or held through
+            // the other's refire. ModeTick fires it then, and PlayFiring sends it at that
+            // moment with the aim it fires along. Sending it now instead (the old
+            // NewNet_OldServerStartFire) left the server to aim it, and every held shot after.
+            BF = NewNet_SuperShockBeamFire(FireMode[Mode]);
+            BF.bQueuedShot = !ReadyToFire(Mode);
+            if(!BF.bQueuedShot)
+                NewNet_SendStartFire(Mode);
+        }
+    }
+    else
+    {
+        StartFire(Mode);
+    }
+}
+
+// Client: draws the shot's beam now and sends it to the server with its aim, eye position,
+// clock stamp and hit belief. Called when the shot starts, or by PlayFiring for a queued one.
+simulated function NewNet_SendStartFire(int Mode)
+{
     local ReplicatedRotator R;
     local ReplicatedVector V;
     local vector Start;
@@ -94,60 +105,36 @@ simulated event NewNet_ClientStartFire(int Mode)
     local vector HN,HL;
     local BS_xPlayer bsp;
 
-    if ( Pawn(Owner).Controller.IsInState('GameEnded') || Pawn(Owner).Controller.IsInState('RoundEnded') )
-        return;
-    if (Role < ROLE_Authority)
-    {
-        if (AltReadyToFire(Mode) && StartFire(Mode))
-        {
-            if(!ReadyToFire(Mode))
-            {
-                if(T==None)
-                    foreach DynamicActors(class'TimeStamp_Pawn', T)
-                         break;
-                Stamp = T.TimeStamp;
-                NewNet_OldServerStartFire(Mode,Stamp, T.DT);
-             //   Log("This should never execute");
-                return;
-            }
-            // Aligned to the angle the camera is drawn at (see BS_xPlayer.AlignToView)
-            R.Pitch = class'BS_xPlayer'.static.AlignAngle(Pawn(Owner).Controller.Rotation.Pitch);
-            R.Yaw = class'BS_xPlayer'.static.AlignAngle(Pawn(Owner).Controller.Rotation.Yaw);
-            STart=Pawn(Owner).Location + Pawn(Owner).EyePosition();
+    // Aligned to the angle the camera is drawn at (see BS_xPlayer.AlignToView)
+    R.Pitch = class'BS_xPlayer'.static.AlignAngle(Pawn(Owner).Controller.Rotation.Pitch);
+    R.Yaw = class'BS_xPlayer'.static.AlignAngle(Pawn(Owner).Controller.Rotation.Yaw);
+    STart=Pawn(Owner).Location + Pawn(Owner).EyePosition();
 
-            V.X = Start.X;
-            V.Y = Start.Y;
-            V.Z = Start.Z;
+    V.X = Start.X;
+    V.Y = Start.Y;
+    V.Z = Start.Z;
 
-            if(T==None)
-                foreach DynamicActors(class'TimeStamp_Pawn', T)
-                     break;
-            Stamp = T.TimeStamp;
+    if(T==None)
+        foreach DynamicActors(class'TimeStamp_Pawn', T)
+             break;
+    Stamp = T.TimeStamp;
 
+    NewNet_SuperShockBeamFire(FireMode[Mode]).DoInstantFireEffect();
 
-            NewNet_SuperShockBeamFire(FireMode[mode]).DoInstantFireEffect();
-
-
-            // In 3p the shot follows the crosshair aim (Adjust3pAim), not the raw view
-            // rotation; tracing the latter misses the enemy the beam hit (offset by cam-Y), so
-            // b stays false and the server reverse-fixes a legitimate hit online.
-            bsp = BS_xPlayer(Pawn(Owner).Controller);
-            if(bsp != None && bsp.bBehindView)
-                A = Trace(HN,HL,Start+Vector(bsp.Adjust3pAim(Start))*40000.0,Start,true);
-            else
-                A = Trace(HN,HL,Start+Vector(class'BS_xPlayer'.static.AlignToView(Pawn(Owner).Controller.Rotation))*40000.0,Start,true);
-            if(A!=None && (A.IsA('xPawn') || A.IsA('Vehicle')))
-            {
-                    b=true;
-            }
-
-            NewNet_ServerStartFire(Mode, stamp, T.DT, R, V,b,A);
-        }
-    }
+    // In 3p the shot follows the crosshair aim (Adjust3pAim), not the raw view
+    // rotation; tracing the latter misses the enemy the beam hit (offset by cam-Y), so
+    // b stays false and the server reverse-fixes a legitimate hit online.
+    bsp = BS_xPlayer(Pawn(Owner).Controller);
+    if(bsp != None && bsp.bBehindView)
+        A = Trace(HN,HL,Start+Vector(bsp.Adjust3pAim(Start))*40000.0,Start,true);
     else
+        A = Trace(HN,HL,Start+Vector(class'BS_xPlayer'.static.AlignToView(Pawn(Owner).Controller.Rotation))*40000.0,Start,true);
+    if(A!=None && (A.IsA('xPawn') || A.IsA('Vehicle')))
     {
-        StartFire(Mode);
+            b=true;
     }
+
+    NewNet_ServerStartFire(Mode, stamp, T.DT, R, V,b,A);
 }
 
 simulated function bool AltReadyToFire(int Mode)
@@ -243,7 +230,8 @@ function NewNet_ServerStartFire(byte Mode, byte ClientTimeStamp, float DT, Repli
         foreach DynamicActors(class'MutUTComp', M)
             break;
 
-    NewNet_SuperShockBeamFire(FireMode[Mode]).PingDT = M.ClientTimeStamp - M.GetStamp(ClientTimeStamp)-DT + 0.5*M.AverDT;
+    // EXACT-STAMP: lag as of now; DoTrace adds the server time until the shot fires
+    NewNet_SuperShockBeamFire(FireMode[Mode]).PingDT = M.ClientTimeStamp - M.GetStamp(ClientTimeStamp)-DT;
     NewNet_SuperShockBeamFire(FireMode[Mode]).bUseEnhancedNetCode = true;
     NewNet_SuperShockBeamFire(FireMode[Mode]).AverDT = M.AverDT;
 
@@ -266,8 +254,10 @@ function NewNet_ServerStartFire(byte Mode, byte ClientTimeStamp, float DT, Repli
     NewNet_SuperShockBeamFire(FireMode[Mode]).SavedVec.Z = V.Z;
     NewNet_SuperShockBeamFire(FireMode[Mode]).SavedRot.Yaw = R.Yaw;
     NewNet_SuperShockBeamFire(FireMode[Mode]).SavedRot.Pitch = R.Pitch;
-    NewNet_SuperShockBeamFire(FireMode[Mode]).bUseReplicatedInfo=M.IsReasonableFireStart(Pawn(Owner), NewNet_SuperShockBeamFire(FireMode[Mode]).SavedVec);
+    NewNet_SuperShockBeamFire(FireMode[Mode]).bUseReplicatedInfo=M.IsReasonableFireStart(Pawn(Owner), NewNet_SuperShockBeamFire(FireMode[Mode]).SavedVec, NewNet_SuperShockBeamFire(FireMode[Mode]).PingDT);
     NewNet_SuperShockBeamFire(FireMode[Mode]).bUseReplicatedRot=true;
+    NewNet_SuperShockBeamFire(FireMode[Mode]).StampTakenAt = M.ClientTimeStamp; // EXACT-STAMP, after ClearClientAim
+    NewNet_SuperShockBeamFire(FireMode[Mode]).bStampPending = true;
 
     if ( (FireMode[Mode].NextFireTime <= Level.TimeSeconds + FireMode[Mode].PreFireTime)
 		&& StartFire(Mode) )
@@ -277,10 +267,9 @@ function NewNet_ServerStartFire(byte Mode, byte ClientTimeStamp, float DT, Repli
     }
     else if ( FireMode[Mode].AllowFire() )
     {
+        // A held-back shot keeps what its client sent; the engine restarts it
+        // (AWeapon::TickAuthoritative) and DoTrace adds the wait to its rewind (EXACT-STAMP)
         FireMode[Mode].bServerDelayStartFire = true;
-        bNewNetDelayed = true;
-        DelayedMode = Mode;
-        DelayStamp = M.ClientTimeStamp;
 	}
 	else
 	{
@@ -289,17 +278,6 @@ function NewNet_ServerStartFire(byte Mode, byte ClientTimeStamp, float DT, Repli
 	}
 }
 
-
-function NewNet_OldServerStartFire(byte Mode, byte ClientTimeStamp, float dt)
-{
-    if(M==None)
-        foreach DynamicActors(class'MutUTComp', M)
-            break;
-    NewNet_SuperShockBeamFire(FireMode[Mode]).PingDT = M.ClientTimeStamp - M.GetStamp(ClientTimeStamp)-DT + 0.5*M.AverDT;
-    NewNet_SuperShockBeamFire(FireMode[Mode]).bUseEnhancedNetCode = true;
-    ClearClientAim();
-    ServerStartFire(mode);
-}
 
 simulated function SpawnBeamEffect(vector HitLocation, vector HitNormal, vector Start, rotator Dir, int reflectnum)
 {

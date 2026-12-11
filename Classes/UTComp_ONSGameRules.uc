@@ -13,10 +13,8 @@ var MutUTComp MutatorOwner;
 var array<UTComp_ONSTriggerHook> NodeMonitors;
 var array<UTComp_ONSTriggerHook> VehicleSpawnMonitors;
 
-var array<GameObjective.ScorerRecord> SavedScorers;
-
-var bool bGrabResult;
-var int PreIsolated;
+// Server's only node damage hook (TakeDamageEvent 'UTComp_ONSNodeDamaged'), shared by all players
+var UTComp_NodeDamageHook NodeDamageHook;
 
 
 // var float DamageScoreQuota;
@@ -52,6 +50,9 @@ function OPInitialise()
 		return;
 
     IsolateBonusPctPerNode=MutatorOwner.RepInfo.NodeIsolateBonusPct;
+
+	if (NodeDamageHook == none)
+		NodeDamageHook = Spawn(Class'UTComp_NodeDamageHook');
 
 	// Setup the node monitors
 	if (true)
@@ -129,7 +130,8 @@ function OPInitialise()
 	//if (MutatorOwner.bAllowEnhancedRadar)
 	if (true)
 	{
-		foreach AllActors(Class'ONSVehicleFactory', VF)
+		// ONSVehicleFactory is bStatic=False (const), so DynamicActors finds every one, in the same order
+		foreach DynamicActors(Class'ONSVehicleFactory', VF)
 		{
 			if (VF.Event == '')
 				//VF.Event = 'ONSPlusVehicleSpawned';
@@ -229,93 +231,82 @@ function InitialiseVehicleSpawnList(UTComp_ONSPlayerReplicationInfo NewPlayer)
 		VehicleSpawnMonitors[i].InitialiseVehicleSpawnList(NewPlayer);
 }
 
+// Called from the node's DisableObjective (CoreStage 1, before PowerCoreDestroyed clears Scorers).
+// Pays the isolate bonus: counts every severed team node, as before (the old PreIsolated was always 0).
 function PowerNodeDestroyed(ONSPowerNode Node)
 {
-	local NavigationPoint n;
-	local int IsolatedNum;
+	local ONSOnslaughtGame ONS;
+	local ONSPowerCore P;
+	local int IsolatedNum, i;
+	local float NodeScore, Factor;
 
-    ONSOnslaughtGame(Level.Game).UpdateSeveredLinks(); // snarf wtf
+	ONS = ONSOnslaughtGame(Level.Game);
+	ONS.UpdateSeveredLinks(); // sever what this node cut off, so the count sees it
 
-	for (n=Level.NavigationPointList; n!=none; n=n.NextNavigationPoint)
-		if (ONSPowerNode(n) != none && ONSPowerNode(n).bSevered && (ONSPowerNode(n).DefenderTeamIndex == 0 || ONSPowerNode(n).DefenderTeamIndex == 1))
+	NotifyUpdateLinkStateHook(Node); // same forward the old UpdateLinkStateHook call did first
+
+	if (OPGRI == none && Level.Game.GameReplicationInfo != none)
+		OPGRI = Level.Game.GameReplicationInfo; // NetDamage gates on OPGRI
+
+	// PowerCores = every ONSPowerCore in NavigationPointList (ONSOnslaughtGame.InitGame), fixed (bNoDelete)
+	for (i=0; i<ONS.PowerCores.Length; i++)
+	{
+		P = ONS.PowerCores[i];
+		if (P.bSevered && P.DefenderTeamIndex < 2 && ONSPowerNode(P) != none)
 			IsolatedNum++;
+	}
 
-
-	//PreIsolated = IsolatedNum; // snarf wtf?
-	SavedScorers = Node.Scorers;
-
-	bGrabResult = True;
-
-    UpdateLinkStateHook(Node); //snarf again, wtf dude
+	if (IsolatedNum > 0)
+	{
+		NodeScore = float(Node.Score);
+		Factor = IsolateBonusPctPerNode * IsolatedNum * 0.01;
+		for (i=0; i<Node.Scorers.Length; i++)
+			if (Node.Scorers[i].C != none)
+				Node.Scorers[i].C.PlayerReplicationInfo.Score += NodeScore * Node.Scorers[i].Pct * Factor;
+	}
 }
 
 function UpdateLinkStateHook(ONSPowerCore Node)
 {
-	local NavigationPoint n;
-	local int IsolatedNum, i;
-	local float ScoreBonus;
-
 	NotifyUpdateLinkStateHook(Node);
-
-	if (bGrabResult)
-	{
-		if (OPGRI == none && level.game.GameReplicationInfo != none)
-			OPGRI = level.game.GameReplicationInfo;
-
-		for (n=Level.NavigationPointList; n!=none; n=n.NextNavigationPoint)
-			if (ONSPowerNode(n) != none && ONSPowerNode(n).bSevered && (ONSPowerNode(n).DefenderTeamIndex == 0 || ONSPowerNode(n).DefenderTeamIndex == 1))
-				IsolatedNum++;
-
-		// We know how many powernodes have been isolated from destroying this node, update the scores of the contributors
-		if (IsolatedNum - PreIsolated > 0) // snarf wtfwtfwtf!
-		{
-			for (i=0; i<SavedScorers.Length; i++)
-			{
-				if (SavedScorers[i].C != none)
-				{
-					ScoreBonus = float(Node.Score) * SavedScorers[i].Pct * (IsolateBonusPctPerNode * (IsolatedNum - PreIsolated) * 0.01);
-                    //log("Got node isolate bonus! ScoreBonus="$ScoreBonus);
-					SavedScorers[i].C.PlayerReplicationInfo.Score += ScoreBonus;
-				}
-			}
-		}
-
-		bGrabResult = False;
-		PreIsolated = 0;
-	}
 }
 
 function int NetDamage(int OriginalDamage, int Damage, pawn injured, pawn instigatedBy, vector HitLocation, out vector Momentum, class<DamageType> DamageType)
 {
 	local int CurDamage, ptsDamage;
+	local Vehicle V;
+	local UTComp_ONSPlayerReplicationInfo ONSPRI;
 
 	CurDamage = Damage;
     if ( NextGameRules != None )
 		CurDamage = NextGameRules.NetDamage( OriginalDamage,Damage,injured,instigatedBy,HitLocation,Momentum,DamageType );
 
-	if (DamageType != Class'DamTypeLinkShaft' && injured != None
-		&& Vehicle(injured) != None && !Vehicle(injured).IsVehicleEmpty() && instigatedBy != None
-		&& instigatedBy != injured && CurDamage > 0 && instigatedBy.Controller != none
-		&& instigatedBy.Controller.PlayerReplicationInfo != none
-		&& UTComp_ONSPlayerReplicationInfo(instigatedBy.Controller.PlayerReplicationInfo) != none)
-	{
-		if (OPGRI == none && PlayerController(instigatedBy.Controller) != none && PlayerController(instigatedBy.Controller).GameReplicationInfo != none)
-			OPGRI = PlayerController(instigatedBy.Controller).GameReplicationInfo;
+	// Damage bonus for hurting a manned vehicle. Cheap tests first: IsVehicleEmpty is a script call.
+	V = Vehicle(injured);
+	if (V == None || CurDamage <= 0 || instigatedBy == None || instigatedBy == injured
+		|| DamageType == Class'DamTypeLinkShaft' || instigatedBy.Controller == none)
+		return CurDamage;
 
-		if (OPGRI != none)
-		{
-            ptsDamage = Min(curDamage, Vehicle(Injured).Health);
-			if (Vehicle(injured).Team != instigatedBy.Controller.PlayerReplicationInfo.TeamID)
-            {
-				UTComp_ONSPlayerReplicationInfo(instigatedBy.Controller.PlayerReplicationInfo).AddVehicleDamageBonus(float(ptsDamage) / float(MutatorOwner.RepInfo.VehicleDamagePoints));
-            }
-			else
-            {
-				UTComp_ONSPlayerReplicationInfo(instigatedBy.Controller.PlayerReplicationInfo).AddVehicleDamageBonus(-1.0 * float(ptsDamage) / float(MutatorOwner.RepInfo.VehicleDamagePoints));
-            }
-		}
+	ONSPRI = UTComp_ONSPlayerReplicationInfo(instigatedBy.Controller.PlayerReplicationInfo);
+	if (ONSPRI == none || V.IsVehicleEmpty())
+		return CurDamage;
+
+	if (OPGRI == none && PlayerController(instigatedBy.Controller) != none && PlayerController(instigatedBy.Controller).GameReplicationInfo != none)
+		OPGRI = PlayerController(instigatedBy.Controller).GameReplicationInfo;
+
+	if (OPGRI != none)
+	{
+        ptsDamage = Min(curDamage, V.Health);
+		if (V.Team != ONSPRI.TeamID)
+        {
+			ONSPRI.AddVehicleDamageBonus(float(ptsDamage) / float(MutatorOwner.RepInfo.VehicleDamagePoints));
+        }
+		else
+        {
+			ONSPRI.AddVehicleDamageBonus(-1.0 * float(ptsDamage) / float(MutatorOwner.RepInfo.VehicleDamagePoints));
+        }
 	}
-    
+
 	return CurDamage;
 }
 

@@ -45,6 +45,23 @@ var float RepOverlayTimer;
 var name RepAnimAction;
 var bool bRepSimulateGravity;
 var float lastSkinUpdateTime;
+
+// Brightskin materials of this pawn, reused by every ColorSkins call: one Combiner per skin
+// slot and one ConstantColor (UTComp skin colour, slot 0). They come from Level.ObjectPool
+// and go back in Destroyed. ColorSkins runs at least twice per life (Setup, end of spawn
+// protection) and used to build new objects each time; those piled up until the next
+// garbage collection, which on a client is usually the map change.
+var array<Combiner> SkinCombiners;
+var ConstantColor SkinColor;
+
+var byte SpawnVehicleTeam; // see EncroachingOn; 255 = off
+
+// The local player's UTComp_SkinCache (see SkinVariant), and its skin variants.
+var UTComp_SkinCache SkinCache;
+const SKIN_DM = 0;
+const SKIN_RED = 1;
+const SKIN_BLUE = 2;
+
 var Material DeResMatColored0, DeResMatColored1;
 var ColorModifier DeResModifier0;
 var ColorModifier DeResModifier1;
@@ -69,6 +86,13 @@ var float TPCamDistance;
 var vector   TPCamWorldOffset; // Applied in world space after vehicle transform.
 var float DesiredTPCamDistance, LastCameraCalcTime, CameraSpeed; //for smoothly interpolating TPCamDistance to new value
 var Range    TPCamDistRange;
+
+// PUSH-GRACE: the pushes (velocity changes from hits) this pawn got lately, recorded by
+// AddVelocity and read by MutUTComp.IsReasonableFireStart. Pushes less than
+// PUSH_BURST_GAP apart count as one burst: when it started, when the latest push came
+// and the sum of their sizes (uu/s). Server only in practice: only it applies damage.
+var float NewNetPushStart, NewNetPushLast, NewNetPushSpeed; // PUSH-GRACE
+const PUSH_BURST_GAP = 0.5;                                  // PUSH-GRACE
 
 replication
 {
@@ -519,10 +543,11 @@ simulated function Tick(float DeltaTime)
             if(uPRI.CoachTeam!=GetTeamNum())
                  bNoTeamBeacon=True;
     }
-    if((bEffectsCleared && !OverlayActive) || Skins.Length==0 || !Skins[0].IsA('Combiner') || !Combiner(skins[0]).Material2.IsA('ConstantColor'))
+    // Only on this pawn's own UTComp skin (its pooled SkinColor in a Combiner): a Combiner
+    // with a ConstantColor could also be a package material that other pawns share.
+    if((bEffectsCleared && !OverlayActive) || SkinColor == None || Skins.Length==0 || Combiner(Skins[0]) == None || Combiner(Skins[0]).Material2 != SkinColor)
         return;
-    else
-        MakeOverlay();
+    MakeOverlay();
 
 }
 
@@ -536,6 +561,7 @@ simulated function bool ShouldUpdateSkin()
     local bool shouldUpdate;
     local bool GameEnded;
     local bool spawnProtectionChanged;
+    local int ViewerTeam;
 
     // Throttle first: same result, and it skips the two IsInState calls on most frames.
     if((Level.TimeSeconds - lastSkinUpdateTime) < 0.166)
@@ -553,7 +579,16 @@ simulated function bool ShouldUpdateSkin()
         GameEnded=true;
 
     shouldUpdate = (GetTeamNum() != OldPawnTeam);
-    shouldUpdate = shouldUpdate || (LocalPC != None && LocalPC.GetTeamNum() != OldLocalPCTeam);
+    // GetViewerTeam inlined (this runs ~6 times a second per pawn): a spectator's colours
+    // follow the team of the player they watch.
+    if(LocalPC != None)
+    {
+        if(LocalPC.PlayerReplicationInfo != None && LocalPC.PlayerReplicationInfo.bOnlySpectator && Pawn(LocalPC.ViewTarget) != None)
+            ViewerTeam = Pawn(LocalPC.ViewTarget).GetTeamNum();
+        else
+            ViewerTeam = LocalPC.GetTeamNum();
+        shouldUpdate = shouldUpdate || ViewerTeam != OldLocalPCTeam;
+    }
     spawnProtectionChanged = IsSpawnProtectionEnabled() != OldInSpawnProtection;
     shouldUpdate = (shouldUpdate || spawnProtectionChanged) && !GameEnded;
     OldInSpawnProtection = IsSpawnProtectionEnabled();
@@ -562,41 +597,43 @@ simulated function bool ShouldUpdateSkin()
 }
 
 /* -- manages the hit effects for skins
-   really big hack necessitated by dx9 renderer -- */
+   really big hack necessitated by dx9 renderer --
+   Tick only calls this while Skins[0] shows SkinColor, so it is changed directly. */
 simulated function MakeOverlay()
 {
     if(!overlayActive)
     {
-         if(ConstantColor(Combiner(Skins[0]).Material2).Color!=SavedColor)
+         if(SkinColor.Color!=SavedColor)
          {
-             ConstantColor(Combiner(Skins[0]).Material2).Color=SavedColor;
+             SkinColor.Color=SavedColor;
              OverlayMaterial=None;
-             bEffectsCleared=True;
-             return;
          }
+         // Nothing to show or undo: Tick stops calling this until the next flash.
+         bEffectsCleared=True;
+         return;
     }
     if(bShieldActive)
     {
-        if(ConstantColor(Combiner(Skins[0]).Material2).Color!=ShieldColor)
+        if(SkinColor.Color!=ShieldColor)
         {
-            ConstantColor(Combiner(Skins[0]).Material2).Color=ShieldColor;
+            SkinColor.Color=ShieldColor;
             bEffectsCleared=False;
         }
         return;
     }
-    if(bLinkActive && ConstantColor(Combiner(Skins[0]).Material2).Color!=LinkColor)
+    if(bLinkActive && SkinColor.Color!=LinkColor)
     {
-        ConstantColor(Combiner(Skins[0]).Material2).Color=LinkColor;
+        SkinColor.Color=LinkColor;
         bEffectsCleared=False;
     }
-    else if(bShockActive && ConstantColor(Combiner(Skins[0]).Material2).Color!=ShockColor)
+    else if(bShockActive && SkinColor.Color!=ShockColor)
     {
-        ConstantColor(Combiner(Skins[0]).Material2).Color=ShockColor;
+        SkinColor.Color=ShockColor;
         bEffectsCleared=False;
     }
     else if(bLGActive)
     {
-        ConstantColor(Combiner(Skins[0]).Material2).Color=LGColor;
+        SkinColor.Color=LGColor;
         bEffectsCleared=False;
     }
 }
@@ -648,6 +685,19 @@ simulated function SetOverlayMaterial( Material mat, float time, bool bOverride 
                     SetTimer(time*0.60, false);
             }
         }
+        // Stock clears the overlay outright when it must stop showing, notably
+        // xPawn.DeactivateSpawnProtection when a spawn-protected player fires: end the skin
+        // flash with it, or MakeOverlay keeps painting the spawn-in ShieldColor over the new
+        // skin colour until the timer. Inlined because Timer isn't simulated; the pending
+        // timer is left alone (SetTimer here would cancel the Dying state's corpse Timer).
+        else if(mat==None && bOverride && overlayActive)
+        {
+            bShieldActive=False;
+            bLinkActive=False;
+            bShockActive=False;
+            bLGActive=False;
+            overlayActive=False;
+        }
     }
     if ( Level.bDropDetail || Level.DetailMode == DM_Low)
 		time *= 0.75;
@@ -684,6 +734,9 @@ simulated function Setup(xUtil.PlayerRecord rec, optional bool bLoadNow)
 	ResetPhysicsBasedAnim();
 	if(Level.NetMode==NM_DedicatedServer)
 	    return;
+    // Species.Setup has just put this record's skins on: colour those, not the ones saved
+    // from an earlier Setup (xPawn.NotifyTeamChanged runs Setup again, maybe for a new model).
+    bSkinsSaved=False;
     ColorSkins();
 }
 
@@ -744,15 +797,38 @@ simulated function PlayDyingSound()
 simulated function ColorSkins()
 {
     local int i;
+    local Material M;
 
     if(Level.NetMode==NM_DedicatedServer)
         return;
 
+    // While invisible, TickFX has swapped the first slots (up to 4) for InvisMaterial and
+    // keeps the real ones in RealSkins until it swaps them back: recolour those, or the
+    // brightskin shows on an invisible player (and stale skins come back after).
     for(i=0; i<Skins.Length; i++)
     {
-       if(!bSkinsSaved)
-           SavedSkins[i]=Skins[i];
-       Skins[i]=ChangeColorOfSkin(SavedSkins[i], i);
+        if(!bSkinsSaved)
+        {
+            if(bOldInvis && i < 4 && Skins[i] == InvisMaterial)
+                M=RealSkins[i];
+            else
+                M=Skins[i];
+            // SpeciesType.Setup only puts skins on the first time (and on a client team
+            // change), and Setup runs again on every possess: a bot leaving a vehicle in ONS.
+            // So a slot can still hold this pawn's own pooled Combiner. Saved as the original,
+            // it became its own Material1 and the renderer recursed in
+            // UCombiner::PreSetMaterial until the stack overflowed (the game froze). Keep the
+            // original saved before it instead.
+            if(M == None || i >= SkinCombiners.Length || M != SkinCombiners[i])
+                SavedSkins[i]=M;
+        }
+        if(bOldInvis && i < 4)
+        {
+            RealSkins[i]=ChangeColorOfSkin(SavedSkins[i], i);
+            Skins[i]=InvisMaterial;
+        }
+        else
+            Skins[i]=ChangeColorOfSkin(SavedSkins[i], i);
     }
     bSkinsSaved=True;
 
@@ -760,7 +836,22 @@ simulated function ColorSkins()
     if(LocalPC==None)
        LocalPC=Level.GetLocalPlayerController();
     if(LocalPC != None)
-        OldLocalPCTeam = LocalPC.GetTeamNum();
+        OldLocalPCTeam = GetViewerTeam();
+}
+
+// The team the local player sees the game from: a spectator's is the team of the player
+// they are watching (as in PawnIsEnemyOrBlue and IsTeammate), anyone else's is their own.
+simulated function int GetViewerTeam()
+{
+    if(LocalPC == None)
+    {
+        LocalPC = Level.GetLocalPlayerController();
+        if(LocalPC == None)
+            return 255;
+    }
+    if(LocalPC.PlayerReplicationInfo != None && LocalPC.PlayerReplicationInfo.bOnlySpectator && Pawn(LocalPC.ViewTarget) != None)
+        return Pawn(LocalPC.ViewTarget).GetTeamNum();
+    return LocalPC.GetTeamNum();
 }
 
 
@@ -830,80 +921,131 @@ simulated function int GetColorModeBright()
 simulated function material ChangeOnlyColor(material SkinToChange)
 {
     // If not on a team, force Deathmatch skin
-    if(GetTeamNum() == 255) 
-        return MakeDMSkin(SkinToChange);
+    if(GetTeamNum() == 255)
+        return SkinVariant(SkinToChange, SKIN_DM);
 
     switch(GetDefaultEpicColorMode())
     {
-        case 1:  return MakeRedSkin(SkinToChange);
-        case 2:  return MakeBlueSkin(SkinToChange);
+        case 1:  return SkinVariant(SkinToChange, SKIN_RED);
+        case 2:  return SkinVariant(SkinToChange, SKIN_BLUE);
     }
     return SkinToChange;
 }
 
 simulated function material ChangeColorAndBrightness(material SkinToChange, int SkinNum)
 {
+    local Material M;
+
     // If not on a team, force Bright Deathmatch skin
-    if(GetTeamNum() == 255) 
+    if(GetTeamNum() == 255)
     {
-        if(SkinNum == 1) return MakeDMSkin(SkinToChange);
-        return MakeBrightDMSkin(SkinToChange);
+        M = SkinVariant(SkinToChange, SKIN_DM);
+        if(SkinNum == 1) return M;
+        return MakeBrightCombiner(M, GetSkinCombiner(SkinNum));
     }
 
     switch(GetDefaultBrightColorMode())
     {
-        case 5:
-            if(SkinNum==1) return MakeRedSkin(SkinToChange);
-            return MakeBrightRedSkin(SkinToChange);
-        case 6:
-            if(SkinNum==1) return MakeBlueSkin(SkinToChange);
-            return MakeBrightBlueSkin(SkinToChange);
+        case 5:  M = SkinVariant(SkinToChange, SKIN_RED);  break;
+        case 6:  M = SkinVariant(SkinToChange, SKIN_BLUE); break;
+        default: return SkinToChange;
     }
-    return SkinToChange;
+    // The head (slot 1) and anything that isn't a texture stay as they are.
+    if(SkinNum == 1 || Texture(M) == None)
+        return M;
+    return MakeBrightCombiner(M, GetSkinCombiner(SkinNum));
+}
+
+// MakeDMSkin, MakeRedSkin or MakeBlueSkin (Variant = SKIN_*) of Source. Each name lookup
+// behind them runs once per level, through the local player's UTComp_SkinCache.
+simulated function Material SkinVariant(Material Source, int Variant)
+{
+    local BS_xPlayer P;
+
+    if(SkinCache == None)
+    {
+        if(LocalPC == None)
+            LocalPC = Level.GetLocalPlayerController();
+        P = BS_xPlayer(LocalPC);
+        if(P == None)
+            return MakeSkinVariant(Source, Variant);
+        if(P.SkinCache == None)
+            P.SkinCache = new class'UTComp_SkinCache';
+        SkinCache = P.SkinCache;
+    }
+    return SkinCache.Get(Source, Variant);
+}
+
+// Uncached MakeDMSkin, MakeRedSkin or MakeBlueSkin (Variant = SKIN_*) of Source.
+simulated static function Material MakeSkinVariant(Material Source, int Variant)
+{
+    switch(Variant)
+    {
+        case SKIN_RED:  return MakeRedSkin(Source);
+        case SKIN_BLUE: return MakeBlueSkin(Source);
+    }
+    return MakeDMSkin(Source);
+}
+
+// This pawn's Combiner for skin slot SkinNum (see SkinCombiners). Every user sets
+// CombineOperation, Material1 and Material2, so a reused one draws like a new one.
+simulated function Combiner GetSkinCombiner(int SkinNum)
+{
+    if(SkinNum >= SkinCombiners.Length || SkinCombiners[SkinNum] == None)
+        SkinCombiners[SkinNum] = Combiner(Level.ObjectPool.AllocateObject(class'Combiner'));
+    return SkinCombiners[SkinNum];
 }
 
 simulated function material ChangeToUTCompSkin(material SkinToChange, byte SkinNum)
 {
     local Combiner C;
-    local ConstantColor CC;
-    local PlayerController LPC;
+    local int T;
+    local bool bTeam;
 
-    if(SkinNum>0) return MakeDMSkin(SkinToChange);
+    if(SkinNum>0) return SkinVariant(SkinToChange, SKIN_DM);
 
     // In Deathmatch, use default uncolored DM skins only if Enemy Based Skins is off.
     // If it's on, skip this and proceed to the combiner to colorize enemies.
     if(GetTeamNum() == 255 && (Settings == None || !Settings.bEnemyBasedSkins))
-        return MakeDMSkin(SkinToChange);
+        return SkinVariant(SkinToChange, SKIN_DM);
 
-    C=New(None)Class'Combiner';
-    CC=New(None)Class'ConstantColor';
-
-    if(C == None || CC == None) return SkinToChange;
-
+    C=GetSkinCombiner(0);
     C.CombineOperation=CO_Add;
-    C.Material1=MakeDMSkin(SkinToChange);
+    C.Material1=SkinVariant(SkinToChange, SKIN_DM);
 
-    if(Settings == None) return C;
+    if(Settings == None)
+    {
+        C.Material2=None;
+        return C;
+    }
+
+    if(SkinColor == None)
+        SkinColor=ConstantColor(Level.ObjectPool.AllocateObject(class'ConstantColor'));
 
     if(IsSpawnProtectionEnabled())
     {
-        LPC = Level.GetLocalPlayerController();
-        if(LPC != None && LPC.GetTeamNum() == GetTeamNum())
-            CC.Color=MakeClanSkin(Settings.SpawnProtectedUTCompSkinColorTeam);
+        // Teammate (as the viewer sees it: a spectator through their view target) or, with
+        // no teams, the local player's own pawn. Everyone has team 255 in DM, so comparing
+        // teams alone gave every DM enemy the teammate colour.
+        T = GetTeamNum();
+        if(T != 255)
+            bTeam = (T == GetViewerTeam());
         else
-            CC.Color=MakeClanSkin(Settings.SpawnProtectedUTCompSkinColor);
+            bTeam = (Controller != None && PlayerController(Controller) == Level.GetLocalPlayerController());
+        if(bTeam)
+            SkinColor.Color=MakeClanSkin(Settings.SpawnProtectedUTCompSkinColorTeam);
+        else
+            SkinColor.Color=MakeClanSkin(Settings.SpawnProtectedUTCompSkinColor);
     }
     // Uses the relational check so Enemy-Based settings apply to the RGB colors
     else if(IsTeammate())
-        CC.Color=MakeClanSkin(Settings.RedTeammateUTCompSkinColor);
+        SkinColor.Color=MakeClanSkin(Settings.RedTeammateUTCompSkinColor);
     else
-        CC.Color=MakeClanSkin(Settings.BlueEnemyUTCompSkinColor);
+        SkinColor.Color=MakeClanSkin(Settings.BlueEnemyUTCompSkinColor);
 
-    SavedColor=CC.Color;
-    C.Material2=CC;
-
-    if(C!=None) return C;
-    return SkinToChange;
+    SavedColor=SkinColor.Color;
+    C.Material2=SkinColor;
+    return C;
 }
 
 simulated function color MakeClanSkin(color PreviousColor)
@@ -1022,46 +1164,43 @@ simulated function material MakePurpleSkin(material SkinToChange)
        return ChangeOnlyColor(SkinToChange);
 }
 
+// Additive Combiner of M with itself, which brightens it. Fills C when given one (a pawn's
+// reused SkinCombiners entry); the brightskins menu preview calls the MakeBright* helpers
+// below, which make a new one.
+simulated static function Combiner MakeBrightCombiner(material M, optional Combiner C)
+{
+    if(C == None)
+        C=New(None)class'Combiner';
+    C.CombineOperation=CO_Add;
+    C.Material1=M;
+    C.Material2=M;
+    return C;
+}
+
 simulated static function material MakeBrightDMSkin(material SkinToChange)
 {
-    local Combiner C;
-
-    C=New(None)class'Combiner';
-    C.CombineOperation=CO_Add;
-    C.Material1=MakeDMSkin(SkinToChange);
-    C.Material2=C.Material1;
-
-    return C;
+    return MakeBrightCombiner(MakeDMSkin(SkinToChange));
 }
 
 simulated static function material MakeBrightRedSkin(material SkinToChange)
 {
-    local Combiner C;
-    C=New(None)Class'Combiner';
+    local Material M;
 
-    C.Material1=MakeRedSkin(SkinToChange);
-    C.Material2=C.Material1;
-    C.CombineOperation=CO_Add;
-
-    if(C.Material1.IsA('Texture'))
-        return C;
-    else
-        return C.Material1;
+    // Only a texture gets the brightening combiner; anything else is returned as is.
+    M=MakeRedSkin(SkinToChange);
+    if(Texture(M) == None)
+        return M;
+    return MakeBrightCombiner(M);
 }
 
 simulated static function material MakeBrightBlueSkin(material SkinToChange)
 {
-    local Combiner C;
-    C=New(None)Class'Combiner';
+    local Material M;
 
-    C.Material1=MakeBlueSkin(SkinToChange);
-    C.Material2=C.Material1;
-    C.CombineOperation=CO_Add;
-
-    if(C.Material1.IsA('Texture'))
-        return C;
-    else
-        return C.Material1;
+    M=MakeBlueSkin(SkinToChange);
+    if(Texture(M) == None)
+        return M;
+    return MakeBrightCombiner(M);
 }
 
 simulated function material MakeBrightPurpleSkin(material SkinToChange)
@@ -1141,11 +1280,10 @@ state Dying
     {
         if(Level.NetMode==NM_DedicatedServer || (Settings != None && !Settings.benableDarkSkinning))
             return;
-        if(Skins.Length >= 1 && Skins[0].IsA('Combiner'))
-        {
-           if(Combiner(Skins[0]).Material2==Combiner(Skins[0]).Material1 || Combiner(skins[0]).Material2.IsA('ConstantColor'))
-               Combiner(Skins[0]).CombineOperation=CO_Use_Color_From_Material1;
-        }
+        // Only this pawn's own pooled brightskin Combiner (mode 2 or 3); a Combiner from a
+        // package (custom model skins) is shared by every pawn using it.
+        if(SkinCombiners.Length > 0 && Skins.Length > 0 && Skins[0] == SkinCombiners[0])
+            SkinCombiners[0].CombineOperation=CO_Use_Color_From_Material1;
         OverlayMaterial=None;
         bUnlit=False;
         ambientGlow=0;
@@ -1366,6 +1504,32 @@ simulated function TakeDamage( int Damage, Pawn InstigatedBy, Vector Hitlocation
     super.TakeDamage(Damage, InstigatedBy, Hitlocation, Momentum, damageType);
 }
 
+// PUSH-GRACE: notes each push before applying it. The owning client only learns of a
+// push from the server's position correction, about one round trip later, so a shot it
+// fires meanwhile starts where it was before the push (see MutUTComp.IsReasonableFireStart).
+// The rest is the stock body (Pawn.AddVelocity, the only other definition), inlined so
+// the note costs no script call.
+function AddVelocity( vector NewVelocity)
+{
+    if ( bIgnoreForces || (NewVelocity == vect(0,0,0)) )
+        return;
+    if ( Level.TimeSeconds - NewNetPushLast > PUSH_BURST_GAP ) // PUSH-GRACE
+    {                                                          // PUSH-GRACE
+        NewNetPushStart = Level.TimeSeconds;                   // PUSH-GRACE
+        NewNetPushSpeed = 0;                                   // PUSH-GRACE
+    }                                                          // PUSH-GRACE
+    NewNetPushSpeed += VSize(NewVelocity);                     // PUSH-GRACE
+    NewNetPushLast = Level.TimeSeconds;                        // PUSH-GRACE
+    if ( (Physics == PHYS_Falling) && (AIController(Controller) != None) )
+        ImpactVelocity += NewVelocity;
+    if ( (Physics == PHYS_Walking)
+        || (((Physics == PHYS_Ladder) || (Physics == PHYS_Spider)) && (NewVelocity.Z > Default.JumpZ)) )
+        SetPhysics(PHYS_Falling);
+    if ( (Velocity.Z > 380) && (NewVelocity.Z > 0) )
+        NewVelocity.Z *= 0.5;
+    Velocity += NewVelocity;
+}
+
 // override to fix None access
 function ServerChangedWeapon(Weapon OldWeapon, Weapon NewWeapon)
 {
@@ -1400,12 +1564,19 @@ function ServerChangedWeapon(Weapon OldWeapon, Weapon NewWeapon)
 
 simulated function Destroyed()
 {
+    local int i;
+
     if(SlopeHelper != None)
         SlopeHelper.Destroy();
     if(DeResModifier0 != None)
         Level.ObjectPool.FreeObject(DeResModifier0);
     if(DeResModifier1 != None)
         Level.ObjectPool.FreeObject(DeResModifier1);
+    for(i=0; i<SkinCombiners.Length; i++)
+        if(SkinCombiners[i] != None)
+            Level.ObjectPool.FreeObject(SkinCombiners[i]);
+    if(SkinColor != None)
+        Level.ObjectPool.FreeObject(SkinColor);
 
     super.Destroyed();
 }
@@ -1642,6 +1813,17 @@ function ResetAirJumpsForMultiDodge()
         MultiJumpRemaining = MaxMultiJump;
 }
 
+// A pawn being spawned (no Controller yet) is refused wherever it overlaps another pawn.
+// UTComp_ONSPlayerReplicationInfo.TrySpawnAtVehicle sets SpawnVehicleTeam on the class default
+// around one restart, as a last resort when every start near the clicked vehicle is blocked:
+// vehicles of that team then don't block, and the player spawns inside one.
+event bool EncroachingOn(Actor Other)
+{
+    if (SpawnVehicleTeam != 255 && Controller == None && Vehicle(Other) != None && Vehicle(Other).Team == SpawnVehicleTeam)
+        return false;
+    return Super.EncroachingOn(Other);
+}
+
 function PossessedBy(Controller C)
 {
     Super.PossessedBy(C);
@@ -1725,6 +1907,7 @@ function ApplySlopeClearance()
 
 defaultproperties
 {
+    SpawnVehicleTeam=255
     bAlwaysRelevant=True
     BrightSkinColors(0)=(A=255)
     BrightSkinColors(1)=(R=200,A=255)

@@ -38,7 +38,7 @@ var float DelayStamp;
 replication
 {
     reliable if(Role < Role_Authority)
-        NewNet_ServerStartFire, NewNet_OldServerStartFire;
+        NewNet_ServerStartFire;
     unreliable if(Role == Role_Authority && bNetOwner)
         RandSeed;
 }
@@ -99,10 +99,7 @@ simulated event ClientStartFire(int Mode)
 
 simulated event NewNet_ClientStartFire(int Mode)
 {
-    local ReplicatedRotator R;
-    local ReplicatedVector V;
-    local vector Start;
-    local float stamp;
+    local bool bQueued;
 
     if ( Pawn(Owner).Controller.IsInState('GameEnded') || Pawn(Owner).Controller.IsInState('RoundEnded') )
         return;
@@ -110,38 +107,51 @@ simulated event NewNet_ClientStartFire(int Mode)
     {
         if (AltReadyToFire(Mode) && StartFire(Mode) )
         {
-            if(!ReadyToFire(Mode))
-            {
-                if(T==None)
-                    foreach DynamicActors(class'TimeStamp_Pawn', T)
-                         break;
-                Stamp = T.TimeStamp;
-                NewNet_OldServerStartFire(Mode,Stamp, T.dt);
-                return;
-            }
-            if(T==None)
-                foreach DynamicActors(class'TimeStamp_Pawn', T)
-                     break;
-            if(NewNet_FlakAltFire(FireMode[Mode])!=None)
-                NewNet_FlakAltFire(FireMode[Mode]).DoInstantFireEffect();
-            else if(NewNet_FlakFire(FireMode[Mode])!=None)
-                NewNet_FlakFire(FireMode[Mode]).DoInstantFireEffect();
-            // Aligned to the angle the camera is drawn at (see BS_xPlayer.AlignToView)
-            R.Pitch = class'BS_xPlayer'.static.AlignAngle(Pawn(Owner).Controller.Rotation.Pitch);
-            R.Yaw = class'BS_xPlayer'.static.AlignAngle(Pawn(Owner).Controller.Rotation.Yaw);
-            STart=Pawn(Owner).Location + Pawn(Owner).EyePosition();
-
-            V.X = Start.X;
-            V.Y = Start.Y;
-            V.Z = Start.Z;
-
-            NewNet_ServerStartFire(mode, T.TimeStamp, T.Dt, R, V);
+            // QUEUED-SHOT: still not ready after StartFire means it took the other mode's later
+            // NextFireTime (both modes are exclusive), e.g. chunks pressed or held through a
+            // shell's refire. ModeTick fires it then, and PlayFiring sends it at that moment
+            // with the aim it fires along. Sending it now instead (the old
+            // NewNet_OldServerStartFire) left the server to aim it, and every held shot after.
+            bQueued = !ReadyToFire(Mode);
+            if(NewNet_FlakFire(FireMode[Mode]) != None)
+                NewNet_FlakFire(FireMode[Mode]).bQueuedShot = bQueued;
+            else if(NewNet_FlakAltFire(FireMode[Mode]) != None)
+                NewNet_FlakAltFire(FireMode[Mode]).bQueuedShot = bQueued;
+            if(!bQueued)
+                NewNet_SendStartFire(Mode);
         }
     }
     else
     {
         StartFire(Mode);
     }
+}
+
+// Client: spawns the shot's fake projectiles now and sends it to the server with its aim,
+// eye position and clock stamp. Called when the shot starts, or by PlayFiring for a queued one.
+simulated function NewNet_SendStartFire(int Mode)
+{
+    local ReplicatedRotator R;
+    local ReplicatedVector V;
+    local vector Start;
+
+    if(T==None)
+        foreach DynamicActors(class'TimeStamp_Pawn', T)
+             break;
+    if(NewNet_FlakAltFire(FireMode[Mode])!=None)
+        NewNet_FlakAltFire(FireMode[Mode]).DoInstantFireEffect();
+    else if(NewNet_FlakFire(FireMode[Mode])!=None)
+        NewNet_FlakFire(FireMode[Mode]).DoInstantFireEffect();
+    // Aligned to the angle the camera is drawn at (see BS_xPlayer.AlignToView)
+    R.Pitch = class'BS_xPlayer'.static.AlignAngle(Pawn(Owner).Controller.Rotation.Pitch);
+    R.Yaw = class'BS_xPlayer'.static.AlignAngle(Pawn(Owner).Controller.Rotation.Yaw);
+    STart=Pawn(Owner).Location + Pawn(Owner).EyePosition();
+
+    V.X = Start.X;
+    V.Y = Start.Y;
+    V.Z = Start.Z;
+
+    NewNet_ServerStartFire(mode, T.TimeStamp, T.Dt, R, V);
 }
 
 simulated function bool AltReadyToFire(int Mode)
@@ -175,6 +185,8 @@ simulated function bool AltReadyToFire(int Mode)
 
 function NewNet_ServerStartFire(byte Mode, byte ClientTimeStamp, float dt, ReplicatedRotator R, ReplicatedVector V)
 {
+    local float ClientLag; // PUSH-GRACE: uncapped PingDT, for IsReasonableFireStart
+
     if(M==None)
         foreach DynamicActors(class'MutUTComp', M)
 	        break;
@@ -189,14 +201,15 @@ function NewNet_ServerStartFire(byte Mode, byte ClientTimeStamp, float dt, Repli
 	}
 
 
+    ClientLag = M.ClientTimeStamp - M.GetStamp(ClientTimeStamp)-DT + 0.5*M.AverDT; // PUSH-GRACE
     if(NewNet_FlakFire(FireMode[Mode])!=None)
     {
-        NewNet_FlakFire(FireMode[Mode]).PingDT = FMin(M.ClientTimeStamp - M.GetStamp(ClientTimeStamp)-DT + 0.5*M.AverDT, MAX_PROJECTILE_FUDGE);
+        NewNet_FlakFire(FireMode[Mode]).PingDT = FMin(ClientLag, MAX_PROJECTILE_FUDGE);
         NewNet_FlakFire(FireMode[Mode]).bUseEnhancedNetCode = true;
     }
     else if(NewNet_FlakAltFire(FireMode[Mode])!=None)
     {
-        NewNet_FlakAltFire(FireMode[Mode]).PingDT = FMin(M.ClientTimeStamp - M.GetStamp(ClientTimeStamp)-DT + 0.5*M.AverDT, MAX_PROJECTILE_FUDGE_ALT);
+        NewNet_FlakAltFire(FireMode[Mode]).PingDT = FMin(ClientLag, MAX_PROJECTILE_FUDGE_ALT);
         NewNet_FlakAltFire(FireMode[Mode]).bUseEnhancedNetCode = true;
     }
 
@@ -210,7 +223,7 @@ function NewNet_ServerStartFire(byte Mode, byte ClientTimeStamp, float dt, Repli
         NewNet_FlakFire(FireMode[Mode]).SavedVec.Z = V.Z;
         NewNet_FlakFire(FireMode[Mode]).SavedRot.Yaw = R.Yaw;
         NewNet_FlakFire(FireMode[Mode]).SavedRot.Pitch = R.Pitch;
-        NewNet_FlakFire(FireMode[Mode]).bUseReplicatedInfo=M.IsReasonableFireStart(Pawn(Owner), NewNet_FlakFire(FireMode[Mode]).SavedVec);
+        NewNet_FlakFire(FireMode[Mode]).bUseReplicatedInfo=M.IsReasonableFireStart(Pawn(Owner), NewNet_FlakFire(FireMode[Mode]).SavedVec, ClientLag);
         NewNet_FlakFire(FireMode[Mode]).bUseReplicatedRot=true;
     }
     else if(NewNet_FlakAltFire(FireMode[Mode])!=None)
@@ -220,7 +233,7 @@ function NewNet_ServerStartFire(byte Mode, byte ClientTimeStamp, float dt, Repli
         NewNet_FlakAltFire(FireMode[Mode]).SavedVec.Z = V.Z;
         NewNet_FlakAltFire(FireMode[Mode]).SavedRot.Yaw = R.Yaw;
         NewNet_FlakAltFire(FireMode[Mode]).SavedRot.Pitch = R.Pitch;
-        NewNet_FlakAltFire(FireMode[Mode]).bUseReplicatedInfo=M.IsReasonableFireStart(Pawn(Owner), NewNet_FlakAltFire(FireMode[Mode]).SavedVec);
+        NewNet_FlakAltFire(FireMode[Mode]).bUseReplicatedInfo=M.IsReasonableFireStart(Pawn(Owner), NewNet_FlakAltFire(FireMode[Mode]).SavedVec, ClientLag);
         NewNet_FlakAltFire(FireMode[Mode]).bUseReplicatedRot=true;
     }
 
@@ -275,27 +288,6 @@ simulated event PostNetBeginPlay()
 {
     super.PostNetBeginPlay();
     SendNewRandSeed();
-}
-
-function NewNet_OldServerStartFire(byte Mode, byte ClientTimeStamp, float dt)
-{
-    if(M==None)
-        foreach DynamicActors(class'MutUTComp', M)
-	        break;
-
-    if(NewNet_FlakFire(FireMode[Mode])!=None)
-    {
-        NewNet_FlakFire(FireMode[Mode]).PingDT = FMin(M.ClientTimeStamp - M.GetStamp(ClientTimeStamp)-DT + 0.5*M.AverDT, MAX_PROJECTILE_FUDGE);
-        NewNet_FlakFire(FireMode[Mode]).bUseEnhancedNetCode = true;
-    }
-    else if(NewNet_FlakAltFire(FireMode[Mode])!=None)
-    {
-        NewNet_FlakAltFire(FireMode[Mode]).PingDT = FMin(M.ClientTimeStamp - M.GetStamp(ClientTimeStamp)-DT + 0.5*M.AverDT, MAX_PROJECTILE_FUDGE_ALT);
-        NewNet_FlakAltFire(FireMode[Mode]).bUseEnhancedNetCode = true;
-    }
-
-    ClearClientAim();
-    ServerStartFire(mode);
 }
 
 defaultproperties

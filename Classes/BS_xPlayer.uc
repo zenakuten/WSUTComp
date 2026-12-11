@@ -147,6 +147,7 @@ var float LastHUDSizeX;
 var float LastHUDSizeY;
 var UTComp_OVerlay Overlay;
 var UTComp_SpecVoice SpecVoice; // client: spectator voice HUD and menu, only with bSpectatorVoiceChat
+var bool bSpecVoiceWatched;     // client: spectated this map with spectator voice on (set by SpecVoice)
 var bool bVoiceChatRegistered; // client, 3374: RegisterVoiceChat() has run (see RegisterVoiceChat)
 
 
@@ -165,6 +166,12 @@ var transient float PitchFraction, YawFraction;
 // Delete it, and everything that reads it, once pre-3374 network compatibility is dropped.
 var bool bLegacyTrig;
 
+// SPEC-CAM: dedicated server only, 1 / MutUTComp.SpectatorCameraRate, 0 = off (stock).
+// Spectators and dead players watching a view target reuse their last camera, moved
+// along with the target, for this long (see spectating.PlayerCalcView). Only ever used
+// as class'BS_xPlayer'.default, like bLegacyTrig.
+var float SpectatorCameraInterval; // SPEC-CAM
+
 // Client: what the last ServerDrive or turret move carried, for VehicleUpdateMode
 // (see PlayerDriving.PlayerMove and PlayerTurreting.TurretMoveWaits)
 var transient float LastDriveThrottle, LastDriveSteering, LastDriveRise;
@@ -182,12 +189,15 @@ var int VehiclePingMS;
 
 var UTComp_Settings Settings;
 var UTComp_HUDSettings HUDSettings;
+// Client: brightskin lookups for this level, created by the first UTComp_xPawn that skins
+// (UTComp_xPawn.SkinVariant). Held here so it is freed with the level.
+var UTComp_SkinCache SkinCache;
 
 var float LastWeaponEffectSent;
 
 var float LastVRequestTime;
 
-var UTComp_NodeDamageHook NodeDamageHook;
+var UTComp_VehicleSnap VehicleSnap;  // client, only while Settings.VehicleSnapMode != 0
 
 var int PreferredExitPoint;
 var bool bDidWhitelistCheck;
@@ -201,12 +211,17 @@ var int HitDamage;
 var bool bHitContact;
 var Actor HitDamageActor;
 
+// Server: set by UTComp_GameRules.NetDamage when damage this player dealt registered. The
+// beam weapons clear it before a shot's first hit and read it after, see CheckHitMismatch.
+var transient bool bHitCounted;
+
 //used by hud menu
 var EmoticonsReplicationInfo EmoteInfo;
 
 
 // Modern Player from kokuei
 var int MaxSavedMoves;
+var bool bTrimSavedMoves; // MOVE-TRIM: client copy of RepInfo.bTrimSavedMoves
 var config float SavedMovesWarningInterval;
 var float LastSavedMovesWarning;
 var int TauntCount;
@@ -226,7 +241,7 @@ replication
 {
     unreliable if(Role==Role_Authority)
         ReceiveHit, ReceiveHitSound, DamageIndicatorHit, ClientGroupDamageSound, 
-        ClientDelayedSound, ClientReceiveAward, ClientHeadshotted, EmoteInfo;
+        ClientDelayedSound, ClientReceiveAward, ClientHeadshotted, EmoteInfo, ClientHitMismatch;
 
     reliable if (Role==Role_Authority)
         StartDemo, NotifyEndWarmup, SetClockTime, NotifyRestartMap, SetClockTimeOnly, SetEndTimeOnly, 
@@ -241,7 +256,7 @@ replication
 
     reliable if(Role<Role_Authority)
         BroadCastVote, BroadCastReady, ServerSetMenuColor, ServerWhitelistCheck, ServerUseWhitelist, ServerSetBehindView,
-        ServerSpecVoiceJoin, ServerSpecVoiceLeave;
+        ServerSpecVoiceJoin, ServerSpecVoiceLeave, ServerSpecVoiceTeam;
 
     unreliable if(role < Role_Authority)
         RequestStats, RequestCTFStats;
@@ -301,6 +316,14 @@ simulated function DbgLog(coerce string msg)
 // Exit/Quit handlers. They ask the server to drop the player first, and run
 // the real command once it has (or after LEAVE_ACK_TIMEOUT if it never
 // answers). Entering the command again while waiting runs it immediately.
+//
+// LEAVE-LOGOUT: Destroy() on a connected PlayerController doesn't destroy it.
+// The engine only sets bPendingDestroy and closes the connection, and keeps
+// the controller (with its pawn, PRI, slot and name) until the client
+// acknowledges the close, or until 5 seconds pass without hearing from it
+// (UNetConnection::Tick). With MutUTComp.bInstantLeaveLogout, ServerLeaving
+// calls LeaveGameNow() first, so the player leaves the game as soon as the
+// request arrives and only the empty connection waits out those seconds.
 exec function Disconnect(optional string Args)
 {
     RequestLeave("Disconnect" @ Args);
@@ -356,6 +379,14 @@ function ServerLeaving()
     // client acknowledges that close, the connection and this controller go
     // away, like a kick.
     ClientLeaveAck();
+
+    // LEAVE-LOGOUT: leave the game now, not when the engine frees this controller
+    if (RepInfo == None)                                                    // LEAVE-LOGOUT
+        foreach DynamicActors(Class'UTComp_ServerReplicationInfo', RepInfo) // LEAVE-LOGOUT
+            break;                                                          // LEAVE-LOGOUT
+    if (RepInfo != None && RepInfo.bInstantLeaveLogout)                     // LEAVE-LOGOUT
+        LeaveGameNow();                                                     // LEAVE-LOGOUT
+
     Destroy();
 }
 
@@ -364,6 +395,76 @@ function ClientLeaveAck()
     if (PendingLeaveCommand != "")
         RunLeaveCommand(PendingLeaveCommand);
 }
+
+// LEAVE-LOGOUT: the game side of Destroyed(), in the same order (BS_xPlayer,
+// then PlayerController, then Controller), run when the leave request arrives.
+// Each step leaves nothing for the real Destroyed() to repeat later: the
+// LinkedReplicationInfos and the PRI are gone, AdminLogout() clears
+// AdminManager, the pawn is dead, bIsPlayer is off so Controller.Destroyed()
+// skips Logout, and RemoveController() does nothing the second time.
+function LeaveGameNow()
+{
+    local LinkedReplicationInfo LPRI, Next;
+    local Vehicle DrivenVehicle;
+    local Pawn Driver;
+
+    // BS_xPlayer.Destroyed
+    if (PlayerReplicationInfo != None)
+    {
+        LPRI = PlayerReplicationInfo.CustomReplicationInfo;
+        while (LPRI != None)
+        {
+            Next = LPRI.NextReplicationInfo;
+            LPRI.Destroy();
+            LPRI = Next;
+        }
+        PlayerReplicationInfo.CustomReplicationInfo = None;
+    }
+
+    // PlayerController.Destroyed. AdminManager is private there, so this goes
+    // through the AdminLogout command, which also sets it to None.
+    AdminLogout();
+
+    if (Pawn != None)
+    {
+        DrivenVehicle = Vehicle(Pawn);
+        if (DrivenVehicle != None)
+        {
+            Driver = DrivenVehicle.Driver;
+            DrivenVehicle.KDriverLeave(true);
+            if (Driver != None)
+            {
+                Driver.Health = 0;
+                Driver.Died(self, class'Suicided', Driver.Location);
+            }
+        }
+        else
+        {
+            Pawn.Health = 0;
+            Pawn.Died(self, class'Suicided', Pawn.Location);
+        }
+    }
+
+    // Died() put us in state Dead, from where we could be restarted.
+    GotoState('LeftGame');
+
+    // Controller.Destroyed. Off the controller list, game loops such as
+    // DeathMatch's bForceRespawn no longer see us.
+    RemoveController();
+    if (bIsPlayer && Level.Game != None)
+        Level.Game.Logout(self);
+    bIsPlayer = false;
+    if (PlayerReplicationInfo != None)
+    {
+        if (!PlayerReplicationInfo.bOnlySpectator && PlayerReplicationInfo.Team != None)
+            PlayerReplicationInfo.Team.RemoveFromTeam(self);
+        PlayerReplicationInfo.Destroy();
+        PlayerReplicationInfo = None;
+    }
+}
+
+// (LEAVE-LOGOUT: state LeftGame is at the end of the class. Its ignores list
+// names functions declared further down, which the compiler must see first.)
 
 simulated function SaveSettings()
 {
@@ -443,12 +544,6 @@ simulated function PostBeginPlay()
 
     if (HUDSettings == none)
         HUDSettings = new(none, "ClientHUDSettings") class'UTComp_HUDSettings';
-
-    if(NodeDamageHook == None)
-    {
-        NodeDamageHook = spawn(class'UTComp_NodeDamageHook', self);
-        NodeDamageHook.Tag = 'UTComp_ONSNodeDamaged';
-    }
 
     // Server: the taunt limit comes from the server's own settings, never from the client
     if (Level.NetMode != NM_Client)
@@ -565,14 +660,23 @@ simulated function Destroyed()
 {
     local LinkedReplicationInfo LPRI, Next;
 
-    if(NodeDamageHook != none)
+    if(VehicleSnap != None)
     {
-        NodeDamageHook.Destroy();
-        NodeDamageHook = none;
+        VehicleSnap.Destroy();
+        VehicleSnap = None;
     }
 
     if(Settings != None)
         Settings.default.Instance = None;
+
+    // Server: the emoticon RI only destroys itself (Owner == None) from Tick, and its Tick
+    // stops once every emoticon is sent, so without this it outlived each departed player.
+    // A client keeps its torn-off copy until the map ends.
+    if(EmoteInfo != None && Level.NetMode != NM_Client)
+    {
+        EmoteInfo.Destroy();
+        EmoteInfo = None;
+    }
 
     if(PlayerReplicationInfo != None)
     {
@@ -797,6 +901,7 @@ function SetMaxSavedMoves()
     if(RepInfo != None)
 	{
         MaxSavedMoves = RepInfo.MaxSavedMoves;
+        bTrimSavedMoves = RepInfo.bTrimSavedMoves; // MOVE-TRIM
 		DbgLog("Set MaxSavedMoves="$MaxSavedMoves);
 	}
 }
@@ -849,6 +954,31 @@ simulated function InitializeClient()
     MatchHudColor();
     GetMapList();
     PreloadMenus();
+    SetVehicleSnapMode(Settings.VehicleSnapMode);
+}
+
+// Client only: on a server or offline, Karma runs locally and there are no states to smooth.
+// Mode 0 (default) restores stock smoothing and removes the helper, so it costs nothing.
+simulated function SetVehicleSnapMode(byte Mode)
+{
+    if (Level.NetMode != NM_Client)
+        return;
+
+    if (Mode == 0)
+    {
+        if (VehicleSnap != None)
+        {
+            VehicleSnap.SetMode(0);
+            VehicleSnap.Destroy();
+            VehicleSnap = None;
+        }
+        return;
+    }
+
+    if (VehicleSnap == None)
+        VehicleSnap = Spawn(class'UTComp_VehicleSnap', self);
+    if (VehicleSnap != None)
+        VehicleSnap.SetMode(Mode);
 }
 
 // Load the UTComp menu classes now, while joining, instead of on the first MyMenu press.
@@ -1265,6 +1395,7 @@ ignores SeePlayer, HearNoise, KilledBy, NotifyBump, HitWall, NotifyHeadVolumeCha
             if (Level.Game.bTeamGame)
                 Level.Game.ChangeTeam(self, Level.Game.PickTeam(int(GetURLOption("Team")), None), false);
             ClientBecameActivePlayer();
+            SpecVoiceTeam();
         }
         GotoState('RoundEnded');
     }
@@ -1462,6 +1593,55 @@ simulated function ReceiveHitSound(int Damage, byte iTeam)
         PlayEnemyHitSound(Damage);
     else if (iTeam==2)
         PlayTeammateHitSound(Damage);
+}
+
+// Server, after the first hit of a shot whose client sent what its own trace hit (shock
+// beam, super shock, lightning gun, classic sniper, and link beam hits from a client with
+// Hit Mismatch Sound on). bHitCounted was cleared before that hit. Tells the client when it
+// saw an enemy hit that didn't count, or a miss that damaged an enemy. Hitting a different
+// enemy than the client saw is not a mismatch: a hit sound still plays. Neither is a hit on
+// an enemy already dead on the server (Pawn.Died sets Health <= 0), e.g. killed by someone
+// else just before: the client couldn't know yet.
+function CheckHitMismatch(bool bBelievesHit, Actor BelievedHitActor, Actor Other)
+{
+    local Pawn P;
+
+    if(bHitCounted && IsEnemyPawn(Pawn(Other)))
+    {
+        if(!bBelievesHit)
+            ClientHitMismatch(false);
+    }
+    else if(bBelievesHit)
+    {
+        P = Pawn(BelievedHitActor);
+        // A pawn with no controller that the server hit too may pass its damage on to
+        // something that isn't a pawn (e.g. OnslaughtSpecials2's link beam catchers, which
+        // are Vehicles feeding a power node), so the damage can count without NetDamage
+        if(IsEnemyPawn(P) && P.Health > 0 && (P.Controller != None || Other != P))
+            ClientHitMismatch(true);
+    }
+}
+
+// The enemy test the hit sounds use (ReceiveHit)
+function bool IsEnemyPawn(Pawn P)
+{
+    return P != None && P != Pawn && (P.GetTeamNum() == 255 || P.GetTeamNum() != GetTeamNum());
+}
+
+// Client: the server and this client disagreed on a hit (see CheckHitMismatch).
+// bServerMissed: this client saw a hit the server didn't count (Denied1); otherwise this
+// client saw a miss the server hit (J_MouseOver). Only with hit sounds on, as the menu
+// shows it. SLOT_None, so it doesn't cut off a hit sound that arrives with it.
+simulated function ClientHitMismatch(bool bServerMissed)
+{
+    if(Settings == None || !Settings.bHitMismatchSound || !Settings.bEnableHitSounds
+        || ViewTarget == None || (RepInfo != None && RepInfo.EnableHitSoundsMode == 0))
+        return;
+
+    if(bServerMissed)
+        ViewTarget.PlaySound(sound'MenuSounds.Denied1', SLOT_None, Settings.HitSoundVolume);
+    else
+        ViewTarget.PlaySound(sound'MenuSounds.J_MouseOver', SLOT_None, Settings.HitSoundVolume);
 }
 
 simulated function RegisterSelfHit(class<DamageType> DamageType, int Damage)
@@ -2654,9 +2834,6 @@ function RegisterVoiceChat()
 // Public, or the Team room of the team this spectator coaches
 simulated function VoiceChatRoom GetSpecVoiceRoom(bool bTeam)
 {
-    local VoiceChatRoom Room;
-    local int i;
-
     if (VoiceReplicationInfo == None)
         return None;
 
@@ -2665,7 +2842,18 @@ simulated function VoiceChatRoom GetSpecVoiceRoom(bool bTeam)
 
     if (UTCompPRI == None)
         UTCompPRI = class'UTComp_Util'.static.GetUTCompPRI(PlayerReplicationInfo);
-    if (UTCompPRI == None || UTCompPRI.CoachTeam > 1 || TeamVoiceReplicationInfo(VoiceReplicationInfo) == None)
+    if (UTCompPRI == None || UTCompPRI.CoachTeam > 1)
+        return None;
+    return GetTeamVoiceRoom(UTCompPRI.CoachTeam);
+}
+
+// The Team room of one team; None outside team games
+simulated function VoiceChatRoom GetTeamVoiceRoom(int Team)
+{
+    local VoiceChatRoom Room;
+    local int i;
+
+    if (TeamVoiceReplicationInfo(VoiceReplicationInfo) == None)
         return None;
 
     // TeamVoiceReplicationInfo makes Public, Local (unless disabled), then a Team room per team.
@@ -2673,7 +2861,7 @@ simulated function VoiceChatRoom GetSpecVoiceRoom(bool bTeam)
     for (i = 1; i < 4; i++)
     {
         Room = VoiceReplicationInfo.GetChannelAt(i);
-        if (Room != None && !Room.bLocal && Room.GetTeam() == UTCompPRI.CoachTeam)
+        if (Room != None && !Room.bLocal && Room.GetTeam() == Team)
             return Room;
     }
     return None;
@@ -2760,6 +2948,59 @@ function ServerSpecVoiceLeave(bool bTeam)
     }
 }
 
+// Server, after a spectator joins the game: talk on their team's channel, which is where a player
+// who connected starts by default, instead of the Public channel spectator voice put them on.
+function SpecVoiceTeam()
+{
+    local VoiceChatRoom Room;
+    local PlayerReplicationInfo PRI;
+
+    PRI = PlayerReplicationInfo;
+    if (PRI == None || PRI.bOnlySpectator || PRI.Team == None || !SpecVoiceAllowed())
+        return;
+
+    Room = GetTeamVoiceRoom(PRI.Team.TeamIndex);
+    if (Room == None)
+        return;
+
+    Room.AddMember(PRI);
+    if (ActiveRoom != Room)
+    {
+        ActiveRoom = Room;
+        PRI.ActiveChannel = Room.ChannelIndex;
+        ClientSetActiveRoom(Room.ChannelIndex);
+    }
+}
+
+// From AutoJoinVoiceChat() below
+function ServerSpecVoiceTeam()
+{
+    SpecVoiceTeam();
+}
+
+// Client. In team games a spectator's client first auto-joins when it joins the game (its team
+// arrives then), and its Speak(LastActiveChannel) can move it back to Public, or toggle the Team
+// room off, after the server's SpecVoiceTeam(). Ask again once it's done; RPCs arrive in order.
+simulated function AutoJoinVoiceChat()
+{
+    Super.AutoJoinVoiceChat();
+    if (bSpecVoiceWatched && PlayerReplicationInfo != None && PlayerReplicationInfo.Team != None)
+        ServerSpecVoiceTeam();
+}
+
+// Client. While spectating, spectator voice keeps us on Public, and ClientGameEnded() saves that
+// as the channel to return to. A Join after the match ends (GameEnded) only takes effect next
+// map, which would then start on Public; drop it so it starts on the default channel (Team).
+function ClientBecameActivePlayer()
+{
+    Super.ClientBecameActivePlayer();
+    if (LastActiveChannel != "" && RepInfo != None && RepInfo.bSpectatorVoiceChat)
+    {
+        LastActiveChannel = "";
+        SaveConfig();
+    }
+}
+
 exec function ToggleBehindView()
 {
     if((ViewTarget.IsA('xPawn') && xPAwn(viewtarget).DrivenVehicle==None) && IsCoaching())
@@ -2784,6 +3025,25 @@ function ServerToggleBehindView()
 
 state spectating
 {
+    // SPEC-CAM: on a dedicated server a remote spectator's camera is only used to pick
+    // what is relevant to it (ServerTickClients), but stock works it out in full every
+    // tick: for a vehicle target that's two extent traces plus a SetLocation, about
+    // 3.4 us. With SpectatorCameraInterval set, the last camera is reused for that long,
+    // moved by how far the target moved. The view target changing, or being destroyed,
+    // still recomputes at once. Off (0), the first test always fails.
+    event PlayerCalcView(out actor ViewActor, out vector CameraLocation, out rotator CameraRotation) // SPEC-CAM
+    {                                                                                       // SPEC-CAM
+        if ( Level.TimeSeconds - LastPlayerCalcView < class'BS_xPlayer'.default.SpectatorCameraInterval // SPEC-CAM
+            && CalcViewActor == ViewTarget && CalcViewActor != None && !CalcViewActor.bDeleteMe ) // SPEC-CAM
+        {                                                                                   // SPEC-CAM
+            ViewActor = CalcViewActor;                                                      // SPEC-CAM
+            CameraLocation = CalcViewLocation + (CalcViewActor.Location - CalcViewActorLocation); // SPEC-CAM
+            CameraRotation = CalcViewRotation;                                              // SPEC-CAM
+            return;                                                                         // SPEC-CAM
+        }                                                                                   // SPEC-CAM
+        Global.PlayerCalcView(ViewActor, CameraLocation, CameraRotation);                   // SPEC-CAM
+    }                                                                                       // SPEC-CAM
+
     function BeginState()
     {
         if ( Pawn != None )
@@ -3104,6 +3364,17 @@ simulated function SetEndTimeOnly(int iTime)
     bInTimedOvertime=True;
 }
 
+// The scoreboard only refreshes FPHTime while it is drawn, and stops refreshing
+// it once bDisplayWinner/bDisplayLoser are set. Without this, the Time and PPH
+// columns freeze at whenever the scoreboard was last open before the match ended.
+function PlayWinMessage(bool bWinner)
+{
+    Super.PlayWinMessage(bWinner);
+
+    if(myHUD != None && ScoreBoardDeathMatch(myHUD.ScoreBoard) != None && GameReplicationInfo != None)
+        ScoreBoardDeathMatch(myHUD.ScoreBoard).FPHTime = GameReplicationInfo.ElapsedTime;
+}
+
 exec function AdminReady()
 {
     ServerAdminReady();
@@ -3359,10 +3630,12 @@ simulated function reskinall()
     local UTComp_xPawn P;
     if(Level.NetMode==NM_DedicatedServer)
         return;
+    // ColorSkins keeps invisible players invisible. Corpses keep their dark skin or DeRes
+    // materials.
     foreach dynamicactors(class'UTComp_xPawn', P)
     {
-        if(!P.bInvis)
-        P.ColorSkins();
+        if(!P.bPlayedDeath)
+            P.ColorSkins();
     }
 }
 
@@ -3881,10 +4154,74 @@ function ClientRestart(Pawn NewPawn)
     LastSentCamOffset = vect(0,0,0);
     LastSentCamDist = -1;
     super.ClientRestart(NewPawn);
+    // Pawn, not NewPawn: super drops a torn-off pawn. If the pawn hasn't replicated yet,
+    // WaitingForPawn calls this again once it has.
+    if (VehicleSnap != None)
+        VehicleSnap.PawnChanged(Pawn);
 }
+
+// SPEC-CAM: a dead player watches its own body (or whoever the game shows) exactly like
+// a spectator, so the server reuses its camera the same way; see spectating.PlayerCalcView.
+state Dead                                                                                  // SPEC-CAM
+{                                                                                           // SPEC-CAM
+    event PlayerCalcView(out actor ViewActor, out vector CameraLocation, out rotator CameraRotation) // SPEC-CAM
+    {                                                                                       // SPEC-CAM
+        if ( Level.TimeSeconds - LastPlayerCalcView < class'BS_xPlayer'.default.SpectatorCameraInterval // SPEC-CAM
+            && CalcViewActor == ViewTarget && CalcViewActor != None && !CalcViewActor.bDeleteMe ) // SPEC-CAM
+        {                                                                                   // SPEC-CAM
+            ViewActor = CalcViewActor;                                                      // SPEC-CAM
+            CameraLocation = CalcViewLocation + (CalcViewActor.Location - CalcViewActorLocation); // SPEC-CAM
+            CameraRotation = CalcViewRotation;                                              // SPEC-CAM
+            return;                                                                         // SPEC-CAM
+        }                                                                                   // SPEC-CAM
+        Global.PlayerCalcView(ViewActor, CameraLocation, CameraRotation);                   // SPEC-CAM
+    }                                                                                       // SPEC-CAM
+}                                                                                           // SPEC-CAM
 
 state PlayerWalking
 {
+    // Stock PlayerController.PlayerCalcView for the first-person view of our own pawn,
+    // written out in place: the same-tick cache, then CalcFirstPersonView and CacheCalcView,
+    // in stock order. The server calls this for every client every tick (relevancy), and
+    // stock spends four script calls on it. UTComp_xPawn.SpecialCalcView returns false
+    // in first person without side effects, so it is skipped for it; any other special
+    // pawn, behind view, ambient shake and the ViewTarget repair go to stock.
+    // A zero ShakeOffset adds only zeros in stock, so the axes are skipped then.
+    event PlayerCalcView(out actor ViewActor, out vector CameraLocation, out rotator CameraRotation)
+    {
+        local vector X, Y, Z;
+
+        if ( LastPlayerCalcView == Level.TimeSeconds && CalcViewActor != None && CalcViewActor.Location == CalcViewActorLocation )
+        {
+            ViewActor = CalcViewActor;
+            CameraLocation = CalcViewLocation;
+            CameraRotation = CalcViewRotation;
+            return;
+        }
+
+        if ( bBehindView || Pawn == None || ViewTarget != Pawn || Pawn.bDeleteMe || bEnableAmbientShake
+            || (Pawn.bSpecialCalcView && UTComp_xPawn(Pawn) == None) )
+        {
+            Global.PlayerCalcView(ViewActor, CameraLocation, CameraRotation);
+            return;
+        }
+
+        ViewActor = Pawn;
+        CameraRotation = Normalize(Rotation + ShakeRot);
+        CameraLocation = Pawn.Location + Pawn.EyePosition() + Pawn.WalkBob;
+        if (ShakeOffset != vect(0,0,0))
+        {
+            GetAxes(Rotation, X, Y, Z);
+            CameraLocation = CameraLocation + ShakeOffset.X * X + ShakeOffset.Y * Y + ShakeOffset.Z * Z;
+        }
+
+        CalcViewActor = ViewActor;
+        CalcViewActorLocation = ViewActor.Location;
+        CalcViewLocation = CameraLocation;
+        CalcViewRotation = CameraRotation;
+        LastPlayerCalcView = Level.TimeSeconds;
+    }
+
     // Multi-dodge bookkeeping, in the one place both sides of the connection execute.
     //
     // This used to sit in PlayerTick, and that is why dodge landings stuttered online.
@@ -3908,12 +4245,59 @@ state PlayerWalking
     // place DoubleClickDir becomes DCLICK_Active, and stock NotifyLanded reads it straight
     // back. Setting and reading in the same path is what keeps the two sides agreeing.
     //
-    // Super runs first because it is what performs the dodge and sets DCLICK_Active.
+    // The stock part runs first because it is what performs the dodge and sets DCLICK_Active.
+    //
+    // The stock part is the two Super levels written out in place, saving two script calls
+    // per move on server and client: UnrealPlayer.PlayerWalking.ProcessMove, then
+    // PlayerController.PlayerWalking.ProcessMove, in their exact order. Differences that
+    // give the same result: unused locals dropped, and Pawn.ShouldCrouch() and
+    // Pawn.SetViewPitch() only called when they would change a value (they do nothing
+    // else; the only ShouldCrouch overrides, on warheads, are empty).
     function ProcessMove(float DeltaTime, vector NewAccel, eDoubleClickDir DoubleClickMove, rotator DeltaRot)
     {
-        Super.ProcessMove(DeltaTime, NewAccel, DoubleClickMove, DeltaRot);
+        local UTComp_xPawn MDPawn;
 
-        if (DoubleClickDir != DCLICK_Active || UTComp_xPawn(Pawn) == None)
+        // UnrealPlayer.PlayerWalking.ProcessMove
+        if ( (DoubleClickMove == DCLICK_Active) && (Pawn.Physics == PHYS_Falling) )
+            DoubleClickDir = DCLICK_Active;
+        else if ( (DoubleClickMove != DCLICK_None) && (DoubleClickMove < DCLICK_Active) )
+        {
+            if ( UnrealPawn(Pawn).Dodge(DoubleClickMove) )
+                DoubleClickDir = DCLICK_Active;
+        }
+
+        // PlayerController.PlayerWalking.ProcessMove
+        if ( Pawn == None )
+            return;
+        if ( Pawn.Acceleration != NewAccel )
+            Pawn.Acceleration = NewAccel;
+        if ( bDoubleJump && (bUpdating || Pawn.CanDoubleJump()) )
+            Pawn.DoDoubleJump(bUpdating);
+        else if ( bPressedJump )
+            Pawn.DoJump(bUpdating);
+
+        // Native SetViewPitch only stores (Pitch & 65535) >> 8 in the const byte ViewPitch
+        // (UnPawn.cpp:139), but as a non-final native each call is a name lookup plus
+        // CallFunction. The pitch leaves its 256-unit step far less often than this runs,
+        // so it's only called when the stored value would change (nothing overrides it).
+        if ( Pawn.ViewPitch != ((Rotation.Pitch & 65535) >> 8) )
+            Pawn.SetViewPitch(Rotation.Pitch);
+
+        if ( Pawn.Physics != PHYS_Falling )
+        {
+            if (bDuck == 0)
+            {
+                if ( Pawn.bWantsToCrouch )
+                    Pawn.ShouldCrouch(false);
+            }
+            else if ( Pawn.bCanCrouch && !Pawn.bWantsToCrouch )
+                Pawn.ShouldCrouch(true);
+        }
+
+        if (DoubleClickDir != DCLICK_Active)
+            return;
+        MDPawn = UTComp_xPawn(Pawn);
+        if (MDPawn == None)
             return;
 
         // Latched rather than read live, because the consume below clears DoubleClickDir
@@ -3924,9 +4308,9 @@ state PlayerWalking
         // the counter allows it -- this is what gates permission to chain dodges. The
         // counter is refilled in UTComp_xPawn.Landed, and the multijump refill happens in
         // UTComp_xPawn.Dodge; both are already on the move path.
-        if (UTComp_xPawn(Pawn).MultiDodgesRemaining > 0)
+        if (MDPawn.MultiDodgesRemaining > 0)
         {
-            UTComp_xPawn(Pawn).MultiDodgesRemaining -= 1;
+            MDPawn.MultiDodgesRemaining -= 1;
             ClearDoubleClick();
             DoubleClickDir = DCLICK_None;
         }
@@ -4450,9 +4834,33 @@ ignores SeePlayer, HearNoise, Bump;
     // traces along it and then hits exactly what is on screen. Only vehicle states
     // need this, and the server calls it for every client every tick to work out
     // relevancy, so it is kept out of the global state and inlined.
+    //
+    // The first two branches are stock PlayerController.PlayerCalcView's same-tick cache
+    // and its Pawn.SpecialCalcView branch with CacheCalcView, written out in place; every
+    // other case goes to stock. On the server the gun aim (ONSVehicle/ONSWeapon native
+    // tick) and relevancy both call this every tick, so half the calls are cache hits that
+    // would otherwise pay for two script frames to copy three values. If SpecialCalcView
+    // returns false, stock calls it once more; Vehicle's version has no side effects then.
     event PlayerCalcView(out actor ViewActor, out vector CameraLocation, out rotator CameraRotation)
     {
-        Global.PlayerCalcView(ViewActor, CameraLocation, CameraRotation);
+        if ( LastPlayerCalcView == Level.TimeSeconds && CalcViewActor != None && CalcViewActor.Location == CalcViewActorLocation )
+        {
+            ViewActor = CalcViewActor;
+            CameraLocation = CalcViewLocation;
+            CameraRotation = CalcViewRotation;
+        }
+        else if ( Pawn != None && Pawn.bSpecialCalcView && ViewTarget == Pawn
+            && Pawn.SpecialCalcView(ViewActor, CameraLocation, CameraRotation) )
+        {
+            CalcViewActor = ViewActor;
+            if (ViewActor != None)
+                CalcViewActorLocation = ViewActor.Location;
+            CalcViewLocation = CameraLocation;
+            CalcViewRotation = CameraRotation;
+            LastPlayerCalcView = Level.TimeSeconds;
+        }
+        else
+            Global.PlayerCalcView(ViewActor, CameraLocation, CameraRotation);
         if (class'BS_xPlayer'.default.bLegacyTrig)
         {
             CameraRotation.Pitch = (CameraRotation.Pitch + 3) & ~3;
@@ -4570,7 +4978,24 @@ ignores SeePlayer, HearNoise, Bump;
     // See PlayerTurreting.PlayerCalcView
     event PlayerCalcView(out actor ViewActor, out vector CameraLocation, out rotator CameraRotation)
     {
-        Global.PlayerCalcView(ViewActor, CameraLocation, CameraRotation);
+        if ( LastPlayerCalcView == Level.TimeSeconds && CalcViewActor != None && CalcViewActor.Location == CalcViewActorLocation )
+        {
+            ViewActor = CalcViewActor;
+            CameraLocation = CalcViewLocation;
+            CameraRotation = CalcViewRotation;
+        }
+        else if ( Pawn != None && Pawn.bSpecialCalcView && ViewTarget == Pawn
+            && Pawn.SpecialCalcView(ViewActor, CameraLocation, CameraRotation) )
+        {
+            CalcViewActor = ViewActor;
+            if (ViewActor != None)
+                CalcViewActorLocation = ViewActor.Location;
+            CalcViewLocation = CameraLocation;
+            CalcViewRotation = CameraRotation;
+            LastPlayerCalcView = Level.TimeSeconds;
+        }
+        else
+            Global.PlayerCalcView(ViewActor, CameraLocation, CameraRotation);
         if (class'BS_xPlayer'.default.bLegacyTrig)
         {
             CameraRotation.Pitch = (CameraRotation.Pitch + 3) & ~3;
@@ -5108,12 +5533,15 @@ function EndPreMatchJoinOverride()
 
 function BecomeActivePlayer()
 {
-    local bool bOverridden;
+    local bool bOverridden, bWasSpectator;
 
+    bWasSpectator = PlayerReplicationInfo != None && PlayerReplicationInfo.bOnlySpectator;
     bOverridden = BeginPreMatchJoinOverride();
     Super.BecomeActivePlayer();
     if (bOverridden)
         EndPreMatchJoinOverride();
+    if (bWasSpectator && !PlayerReplicationInfo.bOnlySpectator)
+        SpecVoiceTeam();
 }
 
 simulated function ClientReceiveLoginMenu(string MenuClass, bool bForce)
@@ -5146,7 +5574,7 @@ exec function ServerSetMenuColor(string playerID)
 
     foreach DynamicActors(class'PlayerController', PC)
     {
-        if(PC.PlayerReplicationInfo.PlayerID == int(playerID)) 
+        if(PC.PlayerReplicationInfo != None && PC.PlayerReplicationInfo.PlayerID == int(playerID)) // LEAVE-LOGOUT: None check
         {
             log("UTComp ban for Player : "$PC.PlayerReplicationInfo.PlayerName$" ("$PC.GetPlayerIDHash()$")");
             if(BS_xPlayer(PC) != None) 
@@ -5208,7 +5636,7 @@ event ClientSetViewTarget(Actor a)
 // PlayerController, with the exception of the GetFreeMove() call.
 // GetFreeMove() is replaced with GetFreeMoveEx(), which respects the
 // configurable MaxSavedMoves value. This is to prevent rubberbanding when
-// playing on high fps and/or high ping.
+// playing on high FPS and/or high ping.
 function ReplicateMove
 (
     float DeltaTime,
@@ -5220,9 +5648,9 @@ function ReplicateMove
     local SavedMove NewMove, OldMove, AlmostLastMove, LastMove;
     local byte ClientRoll;
     local float OldTimeDelta, NetMoveDelta;
-    local int OldAccel;
+    local int OldAccel, MoveCount;
     local vector BuildAccel, AccelNorm, MoveLoc, CompareAccel;
-	local bool bPendingJumpStatus;
+	local bool bPendingJumpStatus, bMerge;
 
 	MaxResponseTime = Default.MaxResponseTime * Level.TimeDilation;
 	DeltaTime = FMin(DeltaTime, MaxResponseTime);
@@ -5235,6 +5663,7 @@ function ReplicateMove
         AccelNorm = Normal(NewAccel);
         while ( LastMove.NextMove != None )
         {
+            MoveCount++; // MOVE-TRIM: ends as the list length - 1
             // find most recent interesting move to send redundantly
             if ( LastMove.IsJumpMove() )
 			{
@@ -5270,6 +5699,24 @@ function ReplicateMove
 			if ( (LastMove.Acceleration != CompareAccel) && ((normal(LastMove.Acceleration) Dot CompareAccel) < 0.95) )
 				OldMove = LastMove;
 		}
+
+        // MOVE-TRIM: at MaxSavedMoves, free only the oldest moves (as 3374 does at 100) so the
+        // list stays at MaxSavedMoves. GetFreeMoveEx would otherwise clear all of them, including
+        // the move the server's next position check matches, which snaps the player back.
+        // At least 2 are kept, so LastMove, AlmostLastMove and PendingMove stay in the list.
+        if ( bTrimSavedMoves && MoveCount >= MaxSavedMoves && MaxSavedMoves > 1 )      // MOVE-TRIM
+        {                                                                               // MOVE-TRIM
+            for ( MoveCount -= MaxSavedMoves - 1; MoveCount > 0; MoveCount-- )          // MOVE-TRIM
+            {                                                                           // MOVE-TRIM
+                NewMove = SavedMoves;                                                   // MOVE-TRIM
+                SavedMoves = NewMove.NextMove;                                          // MOVE-TRIM
+                if ( NewMove == OldMove )                                               // MOVE-TRIM
+                    OldMove = None; // cleared below, so no use as the redundant move   // MOVE-TRIM
+                NewMove.Clear();                                                        // MOVE-TRIM
+                NewMove.NextMove = FreeMoves;                                           // MOVE-TRIM
+                FreeMoves = NewMove;                                                    // MOVE-TRIM
+            }                                                                           // MOVE-TRIM
+        }                                                                               // MOVE-TRIM
     }
 
     // Get a SavedMove actor to store the movement in.
@@ -5283,22 +5730,46 @@ function ReplicateMove
     ProcessMove(NewMove.Delta, NewMove.Acceleration, NewMove.DoubleClickMove, DeltaRot);
 
 	// see if the two moves could be combined
-	if ( (PendingMove != None) && (Pawn != None) && (Pawn.Physics == PHYS_Walking)
+	// Stock only merges walking moves with keys held. This also merges walking with no input
+	// and falling moves. A merged move is re-simulated from the pending move's start as one
+	// step, so client and server run NetMoveDelta-sized physics steps. At high FPS, per-frame
+	// steps lose velocity changes to float rounding of Location on big maps (OldUnreal issue
+	// #392): air control dies along one axis, air strafing staircases, stopping turns into a slide.
+	if ( (PendingMove != None) && (Pawn != None)
 		&& (NewMove.Delta + PendingMove.Delta < MaxResponseTime)
-		&& (NewAccel != vect(0,0,0))
-		&& (PendingMove.SavedPhysics == PHYS_Walking)
 		&& !PendingMove.bPressedJump && !NewMove.bPressedJump
 		&& (PendingMove.bRun == NewMove.bRun)
 		&& (PendingMove.bDuck == NewMove.bDuck)
 		&& (PendingMove.bDoubleJump == NewMove.bDoubleJump)
-		&& (PendingMove.DoubleClickMove == DCLICK_None)
-		&& (NewMove.DoubleClickMove == DCLICK_None)
-		&& ((Normal(PendingMove.Acceleration) Dot Normal(NewAccel)) > 0.99)
 		&& (Level.TimeDilation >= 0.9) )
+	{
+		if ( Pawn.Physics == PHYS_Walking )
+			bMerge = (PendingMove.SavedPhysics == PHYS_Walking)
+				&& (PendingMove.DoubleClickMove == DCLICK_None)
+				&& (NewMove.DoubleClickMove == DCLICK_None);
+		// Both moves started in the air and the pending one ended there (so no landing to
+		// replay), no double jump, and no dodge start (DCLICK_Active is the dodge's own flight)
+		else if ( Pawn.Physics == PHYS_Falling )
+			bMerge = (PendingMove.SavedPhysics == PHYS_Falling) && !NewMove.bDoubleJump
+				&& (PendingMove.DoubleClickMove == NewMove.DoubleClickMove)
+				&& ((NewMove.DoubleClickMove == DCLICK_None) || (NewMove.DoubleClickMove == DCLICK_Active));
+
+		// Same direction held, or no input in both
+		if ( bMerge )
+		{
+			if ( NewAccel != vect(0,0,0) )
+				bMerge = (Normal(PendingMove.Acceleration) Dot Normal(NewAccel)) > 0.99;
+			else
+				bMerge = (PendingMove.Acceleration == vect(0,0,0));
+		}
+	}
+	if ( bMerge )
 	{
 		Pawn.SetLocation(PendingMove.GetStartLocation());
 		Pawn.Velocity = PendingMove.StartVelocity;
-		if ( PendingMove.StartBase != Pawn.Base);
+		// Stock had a stray ';' after this if (fixed in 3374), so SetBase ran every time.
+		// Skipping it is exact here: SetBase does nothing for an unchanged base on a client.
+		if ( PendingMove.StartBase != Pawn.Base )
 			Pawn.SetBase(PendingMove.StartBase);
 		Pawn.Floor = PendingMove.StartFloor;
 		NewMove.Delta += PendingMove.Delta;
@@ -5448,7 +5919,7 @@ function bool SpectatorMoveWaits(SavedMove NewMove)
 // Get the next free move, maintaining a maximum of MaxSavedMoves.
 //
 // The original GetFreeMove() function limits saved move history to 100
-// elements. Unfortunately, this causes rubberbanding on high fps due to the
+// elements. Unfortunately, this causes rubberbanding on high FPS due to the
 // loss of saved move history. Since GetFreeMove() is marked final, we must
 // reimplement it and it's callers.
 function SavedMove GetFreeMoveEx() {
@@ -5457,6 +5928,11 @@ function SavedMove GetFreeMoveEx() {
 
     if ( FreeMoves == None )
     {
+        // MOVE-TRIM: ReplicateMove already keeps the list at MaxSavedMoves, so there's
+        // nothing to count or clear
+        if ( bTrimSavedMoves && MaxSavedMoves > 1 )  // MOVE-TRIM
+            return Spawn(class'SavedMove');          // MOVE-TRIM
+
         // don't allow more than MaxSavedMoves
         For ( s=SavedMoves; s!=None; s=s.NextMove )
         {
@@ -5731,7 +6207,7 @@ function ServerDrive(float InForward, float InStrafe, float aUp, bool InJump, in
 {
     local rotator ViewRot;
 
-    ViewRot.Pitch = (((View >>> 15) & 32767) << 1) | ((View >>> 31) & 1);
+    ViewRot.Pitch = ((View >>> 14) & 65534) | (View >>> 31); // same bits as ServerMove's decode
     ViewRot.Yaw = ((View & 32767) << 1) | ((View >>> 30) & 1);
     SetRotation(ViewRot);
     ProcessDrive(InForward, InStrafe, aUp, InJump);
@@ -5740,6 +6216,14 @@ function ServerDrive(float InForward, float InStrafe, float aUp, bool InJump, in
 /* ServerMove()
 - replicated function sent by client to server - contains client movement and firing info.
 */
+// Stock PlayerController.ServerMove, plus the PackExactView decode and the
+// bMoveErrorAccumFix branch. It runs for every client move, so it is trimmed
+// for script calls and operations; every trim gives exactly stock's result:
+// - MoveAutonomous() and HandleWalking() are inlined for the main move, and
+//   Pawn.SetWalking() is only called when the walking flag changes.
+// - ResetTimeMargin() is inlined.
+// - Level.TimeSeconds is read once, and the update age is computed once.
+// - The walking pitch clamp is reduced to what stock's arithmetic gives.
 function ServerMove
 (
     float TimeStamp,
@@ -5756,11 +6240,11 @@ function ServerMove
     optional int OldAccel
 )
 {
-    local float DeltaTime, clientErr, OldTimeStamp;
+    local float DeltaTime, clientErr, OldTimeStamp, MoveNow, UpdateAge;
     local rotator DeltaRot, Rot, ViewRot;
     local vector Accel, LocDiff;
-    local int maxPitch, ViewPitch, ViewYaw;
-    local bool NewbPressedJump, OldbRun, OldbDoubleJump;
+    local int PitchLimit, ViewPitch, ViewYaw;
+    local bool NewbPressedJump, OldbRun, OldbDoubleJump, bNewWalking;
     local eDoubleClickDir OldDoubleClickMove;
 
     // If this move is outdated, discard it.
@@ -5823,7 +6307,9 @@ function ServerMove
     }
 
     // View components, in PackExactView's format. Stock-packed views decode identically.
-    ViewPitch = (((View >>> 15) & 32767) << 1) | ((View >>> 31) & 1);
+    // (View >>> 14) & 65534 equals ((View >>> 15) & 32767) << 1, and since >>> is an
+    // unsigned shift, View >>> 31 is already 0 or 1.
+    ViewPitch = ((View >>> 14) & 65534) | (View >>> 31);
     ViewYaw = ((View & 32767) << 1) | ((View >>> 30) & 1);
     // Make acceleration.
     Accel = InAccel * 0.1;
@@ -5834,9 +6320,14 @@ function ServerMove
     // Save move parameters.
     DeltaTime = FMin(MaxResponseTime,TimeStamp - CurrentTimeStamp);
 
+    // Only the level tick advances TimeSeconds, so one read serves the whole move
+    MoveNow = Level.TimeSeconds;
+
 	if ( Pawn == None )
 	{
-		ResetTimeMargin();
+		// ResetTimeMargin(), inlined
+		TimeMargin = -0.1;
+		MaxTimeMargin = Level.MaxTimeMargin;
 	}
 	else if ( !CheckSpeedHack(DeltaTime) )
 	{
@@ -5852,13 +6343,13 @@ function ServerMove
 	}
 
     CurrentTimeStamp = TimeStamp;
-    ServerTimeStamp = Level.TimeSeconds;
+    ServerTimeStamp = MoveNow;
+    // Roll stays 0: locals start zeroed
     ViewRot.Pitch = ViewPitch;
     ViewRot.Yaw = ViewYaw;
-    ViewRot.Roll = 0;
 
     if ( NewbPressedJump || (InAccel != vect(0,0,0)) )
-		LastActiveTime = Level.TimeSeconds;
+		LastActiveTime = MoveNow;
 
 	if ( Pawn == None || Pawn.bServerMoveSetPawnRot )
 		SetRotation(ViewRot);
@@ -5871,38 +6362,70 @@ function ServerMove
         Rot.Roll = 256 * ClientRoll;
         Rot.Yaw = ViewYaw;
         if ( (Pawn.Physics == PHYS_Swimming) || (Pawn.Physics == PHYS_Flying) )
-            maxPitch = 2;
-        else
-            maxPitch = 0;
-        if ( (ViewPitch > maxPitch * RotationRate.Pitch) && (ViewPitch < 65536 - maxPitch * RotationRate.Pitch) )
         {
-            If (ViewPitch < 32768)
-                Rot.Pitch = maxPitch * RotationRate.Pitch;
+            PitchLimit = 2 * RotationRate.Pitch;
+            if ( (ViewPitch > PitchLimit) && (ViewPitch < 65536 - PitchLimit) )
+            {
+                if (ViewPitch < 32768)
+                    Rot.Pitch = PitchLimit;
+                else
+                    Rot.Pitch = 65536 - PitchLimit;
+            }
             else
-                Rot.Pitch = 65536 - maxPitch * RotationRate.Pitch;
+                Rot.Pitch = ViewPitch;
         }
-        else
-            Rot.Pitch = ViewPitch;
+        // Stock's clamp with a pitch limit of 0. ViewPitch is 0-65535, so stock
+        // always gives 0 below 32768 and 65536 from there; Rot.Pitch starts at 0.
+        else if ( ViewPitch >= 32768 )
+            Rot.Pitch = 65536;
         DeltaRot = (Rotation - Rot);
         Pawn.SetRotation(Rot);
     }
 
-    // Perform actual movement
-    if ( (Level.Pauser == None) && (DeltaTime > 0) )
-        MoveAutonomous(DeltaTime, NewbRun, NewbDuck, NewbPressedJump, NewbDoubleJump, DoubleClickMove, Accel, DeltaRot);
-
-    if (RepInfo==None)
-        foreach DynamicActors(Class'UTComp_ServerReplicationInfo', RepInfo)
-            break;
+    // Perform actual movement: stock MoveAutonomous(), with HandleWalking() in it,
+    // inlined in the same order. MoveAutonomous is final, HandleWalking isn't
+    // overridden, and ProcessMove stays a virtual call for state overrides.
+    // (The lost-move recovery above still calls MoveAutonomous.)
+    if ( (Level.Pauser == None) && (DeltaTime > 0) && ((Pawn == None) || !Pawn.bHardAttach) )
+    {
+        if ( NewbRun )
+            bRun = 1;
+        else
+            bRun = 0;
+        if ( NewbDuck )
+            bDuck = 1;
+        else
+            bDuck = 0;
+        bPressedJump = NewbPressedJump;
+        bDoubleJump = NewbDoubleJump;
+        if ( Pawn != None )
+        {
+            // Pawn.SetWalking() does nothing unless the flag changes, so it's only
+            // called for a change (the only overrides, on warheads, are empty)
+            bNewWalking = NewbRun && !Region.Zone.IsA('WarpZoneInfo');
+            if ( Pawn.bIsWalking != bNewWalking )
+                Pawn.SetWalking(bNewWalking);
+        }
+        ProcessMove(DeltaTime, Accel, DoubleClickMove, DeltaRot);
+        if ( Pawn != None )
+            Pawn.AutonomousPhysics(DeltaTime);
+        else
+            AutonomousPhysics(DeltaTime);
+        bDoubleJump = false;
+    }
 
     // Accumulate movement error.
+    // RepInfo needs no lookup: on a server, PostBeginPlay picks up the one the
+    // mutator spawned at map load, before any client could connect.
     if ( ClientLoc == vect(0,0,0) )
 		return;		// first part of double servermove
-    else if ( Level.TimeSeconds - LastUpdateTime > 0.3 )
+    // Taken after the move: dying in it calls ForceDeathUpdate(), which moves LastUpdateTime
+    UpdateAge = MoveNow - LastUpdateTime;
+    if ( UpdateAge > 0.3 )
         ClientErr = 10000;
     else if (RepInfo.bMoveErrorAccumFix)
     {
-        if(Level.TimeSeconds - LastUpdateTime > Repinfo.MoveErrorAccumFixValue)
+        if(UpdateAge > Repinfo.MoveErrorAccumFixValue)
         {
             if ( Pawn == None )
                 LocDiff = Location - ClientLoc;
@@ -5911,7 +6434,7 @@ function ServerMove
             ClientErr = LocDiff Dot LocDiff;
         }
     }
-    else if ( (Level.TimeSeconds - LastUpdateTime > 180.0/Player.CurrentNetSpeed))
+    else if ( UpdateAge > 180.0/Player.CurrentNetSpeed )
     {
         if ( Pawn == None )
             LocDiff = Location - ClientLoc;
@@ -5942,7 +6465,7 @@ function ServerMove
         }
     //if ( (ClientErr != 10000) && (Pawn != None) )
 //		log(" Client Error at "$TimeStamp$" is "$ClientErr$" with acceleration "$Accel$" LocDiff "$LocDiff$" Physics "$Pawn.Physics);
-        LastUpdateTime = Level.TimeSeconds;
+        LastUpdateTime = MoveNow;
 
 		PendingAdjustment.TimeStamp = TimeStamp;
 		PendingAdjustment.newState = GetStateName();
@@ -6400,6 +6923,17 @@ function MaybeSendCamOffsetToServer()
         bDisableEnhanced3P);
 }
 
+// LEAVE-LOGOUT: LeaveGameNow() parks the controller here until the engine frees
+// it (up to 5 seconds). Calls the client sent before it got ClientLeaveAck
+// would otherwise respawn it, rejoin or switch teams, or chat, vote or ready up
+// with no PRI. Kept at the end of the class because ignores only accepts
+// functions the compiler has already seen.
+state LeftGame
+{
+ignores Timer, ServerReStartPlayer, BecomeActivePlayer, BecomeSpectator, ServerSpectate, ServerChangeTeam,
+    ServerSay, ServerTeamSay, Ready, NotReady, CallVote, BroadcastVote, BroadcastReady;
+}
+
 defaultproperties
 {
      UTCompMenuClass="WSUTComp.UTComp_Menu_OpenedMenu"
@@ -6470,6 +7004,8 @@ defaultproperties
      bDidWhitelistCheck=False
 
     MaxSavedMoves=750
+    // MOVE-TRIM
+    bTrimSavedMoves=true
     SavedMovesWarningInterval=5.0
     LastSavedMovesWarning=0     
     TauntCount=0

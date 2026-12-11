@@ -303,7 +303,7 @@ simulated function DrawRadarMapVehicles(Canvas C, float CenterPosX, float Center
     // big hack, need to figure out which map we are drawing, the big one in menu or the little one on hud
     // alternative is to override like 3 other classes and replace them 
     bShouldDrawVehicles=C.ClipX / CenterPosX >= 1.5;
-    OPPRI = UTComp_ONSPlayerReplicationInfo(Level.GetLocalPlayerController().PlayerReplicationInfo);
+    OPPRI = UTComp_ONSPlayerReplicationInfo(PlayerOwner.PlayerReplicationInfo);
     if(OPPRI != none && bShouldDrawVehicles)
     {
         HudScale=1.0;

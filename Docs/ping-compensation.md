@@ -185,14 +185,30 @@ calls `StartFire` directly. On a **remote client** (`Role < ROLE_Authority`) it:
 
 5. **Sends the fire command to the server:**
    ```unrealscript
-   NewNet_ServerStartFire(Mode, Stamp, T.DT, R, V, b, A);
+   NewNet_ServerStartFire(Mode, Stamp, T.DT, R, V, b, A, bPredictedCombo);
    ```
-   This is a `reliable` server RPC (`NewNet_ShockRifle.uc:25`). It carries the
-   aim (`R`), muzzle start (`V`), the client's clock reference (`Stamp` + `T.DT`),
-   and the shooter's hit belief (`b`, `A`).
+   This is a `reliable` server RPC (`NewNet_ShockRifle.uc:25`). It carries:
+   - the aim (`R`) and muzzle start (`V`);
+   - the client's clock reference (`Stamp` + `T.DT`);
+   - the shooter's hit belief (`b`, `A`);
+   - whether the client already showed a combo blast on its own ball (see §6.5).
 
-   (If the weapon isn't actually ready to fire yet — a rare edge case — it instead
-   sends the lighter-weight `NewNet_OldServerStartFire(Mode, Stamp, T.DT)`.)
+   Steps 1–5 live in `NewNet_SendStartFire`.
+
+   <!-- QUEUED-SHOT -->
+   **Queued shots.** A beam can be pressed, or held, through a shock ball's refire. In
+   that case `StartFire` gives it the ball's later `NextFireTime`, because the two modes
+   are exclusive. `NewNet_ClientStartFire` then only sets `bQueuedShot`. When `ModeTick`
+   fires the beam, `NewNet_ShockBeamFire.PlayFiring` calls `NewNet_SendStartFire`, so the
+   shot goes out with the aim it fires along, then stops like any other shot.
+
+   This replaced `NewNet_OldServerStartFire`. That RPC sent no aim at the press, so the
+   server aimed the shot. Neither side stopped afterwards, so every later held shot was
+   server-aimed too.
+
+   The super shock rifle and the flak cannon work the same way. Each has a
+   `NewNet_SendStartFire`, and `bQueuedShot` is sent from `PlayFiring` in
+   `NewNet_SuperShockBeamFire`, `NewNet_FlakFire` and `NewNet_FlakAltFire`.
 
 ### 5.2 Server: `NewNet_ServerStartFire` computes the rewind amount
 
@@ -224,14 +240,45 @@ FireMode.AverDT             = M.AverDT;
 FireMode.bBelievesHit       = b;   FireMode.BelievedHitActor = A;
 FireMode.bFirstGo           = true;
 FireMode.SavedVec           = V;   FireMode.SavedRot = R;      // replicated aim
-FireMode.bUseReplicatedInfo = IsReasonable(SavedVec);          // sanity-check start
+FireMode.bUseReplicatedInfo = M.IsReasonableFireStart(Pawn(Owner), SavedVec, PingDT); // sanity-check start
 StartFire(Mode);   // proceed into the normal fire pipeline
 ```
 
-`IsReasonable` (`NewNet_ShockRifle.uc:243`) rejects a client-supplied muzzle
-position that is implausibly far from where the server thinks the pawn is (anti-
-cheat / desync guard); if unreasonable the server falls back to its own eye
-position.
+`MutUTComp.IsReasonableFireStart` rejects a client-supplied eye position that is
+implausibly far from where the server has the pawn when the RPC arrives (anti-cheat
+/ desync guard). The limit is 35 uu horizontally and ±50 uu vertically around base
+eye height. If the position is rejected, the shot fires from the server's own eye
+position, still along the client's aim. Only the targets are rewound, never the
+shooter.
+
+**Pushed shooters (`bPushedFireStartGrace`, default on).** A hit that reaches the
+server first pushes the victim (`Pawn.TakeDamage` → `AddVelocity`). Any non-zero push
+also puts a walking pawn in falling physics, which drops its dodges and most of its
+control. The victim's client only learns about it from the position correction,
+about one round trip later. A shot the victim fires in that time starts where its
+client was without the push, often more than 35 uu from the server's pushed pawn.
+`UTComp_xPawn.AddVelocity` records each push burst: when it started, when the latest
+push came, and the summed push speed. If the latest push is newer than
+`PingDT + AverDT + 0.05 s`, so the client can't have been corrected yet, the limit
+grows by `(time since the burst began) × (push speed + dodge speed)`, at most 160 uu.
+In that case the start must also be in sight of the server's eye position
+(`FastTrace`). The rocket and flak callers pass the uncapped `PingDT`. Their own
+`PingDT` is capped at the projectile fudge.
+
+**Link beam hits (`bClientLinkBeamHits`, default on).** <!-- LINK-AIM --> The link
+beam has no single shot. While it is held, the server's fire timer makes a hit every
+`FireRate` seconds and traces along its own copy of the shooter's view, which can be
+a move or more behind. With this setting, the client sends each hit itself from
+`NewNet_LinkFire.PlayFiring` (`NewNet_LinkGun.NewNet_ServerBeamHit`): its clock stamp,
+its aim (yaw and pitch packed in one int) and its eye position. The server rewinds by
+that hit's own `PingDT`, checks the eye position with `IsReasonableFireStart`, and
+does the hit in `NewNet_LinkFire.ClientBeamHit`. The server's timer then only keeps
+the beam alive; it hits by itself only when the client's hits fall two behind. A
+token bucket (`TakeBeamToken`, at the fire rate, up to 2 saved) stops a client from
+hitting faster. Linking and the beam's look stay server-side, every tick. With
+`bLimitLinkBeamTraces` on, `ClientBeamHit` stores its rewound trace in the beam's
+trace cache (`SaveLagCompTrace`), so the ticks after a hit reuse it instead of
+tracing again.
 
 ### 5.3 Server: the rewound trace (`NewNet_ShockBeamFire.DoTrace`)
 
@@ -249,6 +296,12 @@ target time `StampDT = M.ClientTimeStamp - PingDT`, finds the two history sample
 that bracket it, evaluates the X/Y/Z `InterpCurve`s at `StampDT` to get a smoothly
 interpolated position, moves the proxy there (adjusting crouch collision size),
 and **enables collision** on the proxy for the duration of the trace.
+
+Current code only records that target position (`PendingLocation`). In
+`TimeTravelTrace`, players on foot are never moved: each is tested where it would be
+with `TraceThisActor` (`PawnCollisionCopy.NativeTrace`). A vehicle's proxy is moved
+there with collision on (`PawnCollisionCopy.PlaceNear`) only if the trace line passes
+within `MeshReach` of it (from the model's bounding sphere, with a 1.5x margin).
 
 **b) Two-phase trace** (`DoTimeTravelTrace`, `NewNet_ShockBeamFire.uc:263`).
 A single trace can't cleanly mix static world geometry with the rewound proxies,
@@ -410,6 +463,51 @@ Fakes and reals are made to ignore each other during flight (e.g.
 `NewNet_Fake_ShockProjectile.ProcessTouch` ignores `NewNet_ShockProjectile`, and
 vice-versa) so they never detonate one another.
 
+<!-- COMBO-HIDE -->
+**Shock combo on your own ball.** The shooter's beam is drawn locally
+(`NewNet_ShockBeamFire.DoClientTrace`), but the ball is a server actor. The server's
+combo only removes the ball one round trip later, so at high ping the ball would keep
+flying past the beam. So when the local beam hits the shooter's **own** ball,
+`NewNet_ShockProjectile.ClientComboHide` hides it at once:
+- It sets `bHidden`, turns off the light and the ambient hum, and destroys the ball
+  emitter.
+- Collision stays, so traces still stop on it.
+
+The server's destroy then removes it as usual.
+- If the server's destroy hasn't arrived after `2·PredictedPing + 0.1 s`, `Timer` shows
+  the ball again: the server missed the combo.
+- If a hidden ball hits something on the client first, `Explode` destroys it without
+  the small explosion.
+
+It covers only the shooter's own ball. That ball is drawn ahead by the ping, so a
+local hit matches the server. Other players' balls are drawn about one round trip
+behind where the server has them when the shot arrives, so hiding them would often
+flicker.
+
+<!-- COMBO-BLAST -->
+**Instant combo blast** (client setting `UTComp_Settings.bInstantComboBlast`, default
+on). With the setting on, `ClientComboHide` also spawns a local `TeamColorShockCombo`
+at the ball and plays the combo sound with `PlayOwnedSound`, which on a client plays
+locally and is recorded in client demos. It then returns true, and the server is told
+so it doesn't send the shooter a second blast:
+1. `NewNet_ShockBeamFire.bPredictedCombo` is set by `DoClientTrace` and sent as the
+   last parameter of `NewNet_ServerStartFire`. On the server it is stored with the
+   saved aim and cleared by `ClearClientAim`.
+2. The server's `DoTrace` uses it once per shot. If that shot hits the shooter's own
+   `UTComp_ShockProjectile`, it sets `bComboPredicted` on the ball for the duration of
+   the `TakeDamage` call.
+3. `SuperExplosion` then:
+   - does `SetOwner(Instigator)` and plays the sound with
+     `PlayOwnedSound(..., Attenuate=true)` before the damage. The engine skips the
+     client of a remote owning pawn, so everyone but the shooter hears it.
+   - sets `TeamColorShockCombo.PredictedBy` to the shooter's PRI. It is replicated,
+     and only sent when set.
+4. On the shooter's client, `TeamColorShockCombo.PostNetBeginPlay` destroys a replicated
+   blast whose `PredictedBy` is the local PRI, before it spawns any effects.
+
+If the server misses the combo, the shooter saw a blast that didn't happen, and the
+ball reappears after the timeout.
+
 ### 6.6 Hitscan vs. projectile at a glance
 
 | | Hitscan | Projectile |
@@ -506,7 +604,9 @@ vice-versa) so they never detonate one another.
 | Fake-projectile bookkeeping | `FakeProjectileManager.uc` — `RegisterFakeProjectile`, `AllowFakeProjectile`, `GetFP`/`GetClosestFP` |
 | Client fake spawn | `NewNet_ShockProjFire.uc` — `DoClientFireEffect` (`:22`), `SpawnFakeProjectile` (`:78`); fakes `NewNet_Fake_*.uc` |
 | Server forward-extrapolation | `NewNet_BioFire.uc` — `SpawnProjectile` (`:19`); `NewNet_RocketLauncher.uc` — `SpawnProjectile` (`:300+`) |
-| Real→fake reconciliation | `NewNet_ShockProjectile.uc` — `DoPostNet` (`:24`), `CheckForFakeProj` (`:64`), `FakeInterp` (`:110`) |
+| Real→fake reconciliation | `NewNet_ShockProjectile.uc` — `DoPostNet` (`:39`), `CheckForFakeProj` (`:80`), `FakeInterp` (`:134`) |
+| Own-ball combo hide (COMBO-HIDE) | `NewNet_ShockProjectile.uc` — `ClientComboHide` (`:160`), `Timer` (`:193`), `Explode` (`:212`); called from `NewNet_ShockBeamFire.DoClientTrace` (`:312`) |
+| Instant combo blast (COMBO-BLAST) | `NewNet_ShockProjectile.ClientComboHide` (`:160`); `NewNet_ShockRifle.NewNet_ServerStartFire` (`bPredictedCombo`); `NewNet_ShockBeamFire.DoTrace` (`:45`); `UTComp_ShockProjectile.SuperExplosion` (`:105`); `TeamColorShockCombo.PostNetBeginPlay` (`:23`) |
 | Projectile ping estimate | `NewNet_PRI.uc` — `PredictedPing` (ping/pong) |
 
 The hitscan `NewNet_*` weapons (minigun, sniper, assault, link beam, shock/super

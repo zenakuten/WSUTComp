@@ -10,6 +10,9 @@ var rotator savedRot;
 var vector savedVec;
 
 var float PingDT;
+// EXACT-STAMP: server, the clock when NewNet_ServerStartFire measured PingDT, added once in DoTrace
+var float StampTakenAt;
+var bool bStampPending;
 var bool bSkipNextEffect;
 //var bool bBelievesHit;
 //var float Correct, Wrong;
@@ -223,11 +226,28 @@ function DoTrace(Vector Start, Rotator Dir)
 	local vector AltHitlocation,altHitNormal,altpawnhitlocation;
 	local float f;
     local bool bPerfectShot;
+    local BS_xPlayer MismatchPC;
 
 	if(!bUseEnhancedNetCode)
 	{
         super.DoTrace(Start,Dir);
         return;
+    }
+
+    // EXACT-STAMP: the shot fires a tick or more after the RPC measured PingDT; adding the
+    // server time since makes the rewind land on S + DT, what the client saw
+    if(bStampPending)
+    {
+        PingDT += NewNet_SniperRifle(Weapon).M.ClientTimeStamp - StampTakenAt;
+        bStampPending = false;
+    }
+
+    // Hit Mismatch Sound: the main arc's first segment is compared with the client's own trace
+    if(bFirstGo)
+    {
+        MismatchPC = BS_xPlayer(Instigator.Controller);
+        if(MismatchPC != None)
+            MismatchPC.bHitCounted = false;
     }
 
     if ( class'PlayerController'.Default.bSmallWeapons )
@@ -467,6 +487,15 @@ function DoTrace(Vector Start, Rotator Dir)
             HitLocation = End;
             HitNormal = Normal(Start - End);
         }
+
+        // Hit Mismatch Sound: a shield reflect is left out, the client's trace doesn't test it
+        if(MismatchPC != None)
+        {
+            if(!bDoReflect)
+                MismatchPC.CheckHitMismatch(bBelievesHit, BelievedHitActor, Other);
+            MismatchPC = None;
+        }
+
         if ( Weapon == None )
 			return;
         hitEmitter = xEmitter(Weapon.Spawn(tmpHitEmitClass,,, arcEnd, Rotator(HitNormal)));

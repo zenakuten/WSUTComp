@@ -6,6 +6,9 @@ var rotator savedRot;
 var vector savedVec;
 
 var float PingDT;
+// EXACT-STAMP: server, the clock when NewNet_ServerStartFire measured PingDT, added once in DoTrace
+var float StampTakenAt;
+var bool bStampPending;
 var bool bSkipNextEffect;
 var bool bUseEnhancedNetCode;
 var bool bBelievesHit;
@@ -14,21 +17,33 @@ var vector BelievedHitLocation;
 var float averdt;
 var bool bFirstGo;
 
+// QUEUED-SHOT: client, StartFire queued this shot behind the other mode's refire, so
+// PlayFiring sends it when it fires (see NewNet_SuperShockRifle.NewNet_ClientStartFire)
+var bool bQueuedShot;
+
 function PlayFiring()
 {
    super.PlayFiring();
 
    if(Level.NetMode != NM_Client || !BS_xPlayer(Level.GetLocalPlayerController()).UseNewNet())
        return;
-   if(!bSkipNextEffect)
-       CheckFireEffect();
-   else
+   if(bSkipNextEffect)
    {
       bSkipNextEffect=false;
       // Stops this mode, so the next shot starts over and sends its own aim and stamp.
       // Stopping mode 0 from alt-fire left alt running, and only its first shot did.
       Weapon.ClientStopFire(ThisModeNum);
    }
+   else if(bQueuedShot)
+   {
+      // QUEUED-SHOT: fires now, so send it now, then stop as an unqueued shot does
+      bQueuedShot=false;
+      NewNet_SuperShockRifle(Weapon).NewNet_SendStartFire(ThisModeNum);
+      bSkipNextEffect=false; // DoInstantFireEffect set it for a PlayFiring that already happened
+      Weapon.ClientStopFire(ThisModeNum);
+   }
+   else
+       CheckFireEffect();
 }
 
 function CheckFireEffect()
@@ -50,6 +65,7 @@ function DoTrace(Vector Start, Rotator Dir)
     local actor AltOther;
 	local vector AltHitlocation,altHitNormal,altPawnHitLocation;
 	local float f;
+    local BS_xPlayer MismatchPC;
 
 //	local vector ShockLoc;
 
@@ -57,6 +73,22 @@ function DoTrace(Vector Start, Rotator Dir)
     {
         super.DoTrace(Start,Dir);
         return;
+    }
+
+    // EXACT-STAMP: the shot fires a tick or more after the RPC measured PingDT; adding the
+    // server time since makes the rewind land on S + DT, what the client saw
+    if(bStampPending)
+    {
+        PingDT += NewNet_SuperShockRifle(Weapon).M.ClientTimeStamp - StampTakenAt;
+        bStampPending = false;
+    }
+
+    // Hit Mismatch Sound: the first segment is compared with the client's own trace
+    if(bFirstGo)
+    {
+        MismatchPC = BS_xPlayer(Instigator.Controller);
+        if(MismatchPC != None)
+            MismatchPC.bHitCounted = false;
     }
 
 	MaxRange();
@@ -196,6 +228,14 @@ function DoTrace(Vector Start, Rotator Dir)
             HitLocation = End;
             HitNormal = Vect(0,0,0);
 			WeaponAttachment(Weapon.ThirdPersonActor).UpdateHit(Other,PawnHitLocation,HitNormal);
+        }
+
+        // Hit Mismatch Sound: a shield reflect is left out, the client's trace doesn't test it
+        if(MismatchPC != None)
+        {
+            if(!bDoReflect)
+                MismatchPC.CheckHitMismatch(bBelievesHit, BelievedHitActor, Other);
+            MismatchPC = None;
         }
 
         SpawnBeamEffect(Start, Dir, HitLocation, HitNormal, ReflectNum);

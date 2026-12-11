@@ -70,6 +70,8 @@ var bool bEnableEmoticons;
 var bool bKeepMomentumOnLanding;
 
 var int MaxSavedMoves;
+var bool bTrimSavedMoves; // MOVE-TRIM
+var bool bClientLinkBeamHits; // LINK-AIM
 var float NetMoveDelta;
 var float MaxResponseTime;
 var bool bMoveErrorAccumFix;
@@ -90,6 +92,8 @@ var bool bAllowTerrainDodge;
 
 var bool bSpectatorVoiceChat;
 
+var bool bInstantLeaveLogout; // LEAVE-LOGOUT: server only, not replicated (MutUTComp.bInstantLeaveLogout)
+
 replication
 {
     reliable if(Role==Role_Authority)
@@ -105,7 +109,7 @@ replication
         NodeIsolateBonusPct, VehicleHealScore, VehicleDamagePoints, PowerNodeScore, PowerCoreScore, NodeHealBonusPct, 
         bNodeHealBonusForLockedNodes, bNodeHealBonusForConstructor, bSilentAdmin, bUseDefaultScoreboardColor, 
         bEnableWhitelist, bUseWhitelist, WhitelistBanMessage, bDebugLogging,
-        bAllowColorWeapons, bDamageIndicator, MaxSavedMoves, bEnableEmoticons, bKeepMomentumOnLanding, NetMoveDelta, VehicleUpdateMode, SpectatorUpdateRate,
+        bAllowColorWeapons, bDamageIndicator, MaxSavedMoves, bTrimSavedMoves, bClientLinkBeamHits, bEnableEmoticons, bKeepMomentumOnLanding, NetMoveDelta, VehicleUpdateMode, SpectatorUpdateRate,
         MaxResponseTime, bMoveErrorAccumFix, MoveErrorAccumFixValue, SlopeClearance, bLimitTaunts, TauntCount,
         bAllowTeamRadar, bAllowTeamRadarMap, TeamRadarCullDistance,
 		bDisableCameraShake, bAllowTerrainDodge, bSpectatorVoiceChat;
@@ -168,6 +172,8 @@ defaultproperties
      bEnableEmoticons=true
      bKeepMomentumOnLanding=true
      MaxSavedMoves=750
+     // MOVE-TRIM
+     bTrimSavedMoves=true
      NetMoveDelta=0.011
      MaxResponseTime=0.125000
      bMoveErrorAccumFix=false

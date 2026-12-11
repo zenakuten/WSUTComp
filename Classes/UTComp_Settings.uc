@@ -103,6 +103,19 @@ var config bool bDebug;
 
 var config int MouseDPI; // mouse DPI, used only for the Misc menu cm/360 display
 
+// Vehicles whose server Karma states are applied as-is instead of smoothed in
+// (bSmoothKarmaStateUpdates off). Bit flags: 1 your vehicle, 2 everyone else's.
+// 0 off (stock), 1 yours, 2 others, 3 all. See UTComp_VehicleSnap.
+var config byte VehicleSnapMode;
+
+// COMBO-BLAST: with enhanced netcode, show the shock combo blast (and its sound) as soon
+// as your beam hits your own ball, instead of one round trip later from the server
+var config bool bInstantComboBlast;
+
+// Hit Mismatch Sound: play a sound when the server and this client disagree on a hit
+// (shock beam, super shock, lightning gun, classic sniper, link beam), see BS_xPlayer.CheckHitMismatch
+var config bool bHitMismatchSound;
+
 var UTComp_Settings instance;
 
 function Save()
@@ -193,6 +206,9 @@ defaultproperties
     bDisableEnhanced3P=false
 	bDebug=false
     MouseDPI=800
+    VehicleSnapMode=0
+    bInstantComboBlast=true
+    bHitMismatchSound=true
 
     instance=none
 }

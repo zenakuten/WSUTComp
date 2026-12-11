@@ -3,15 +3,28 @@ class TeamColorShockCombo extends ShockCombo;
 var int TeamNum;
 var bool bSpawned;
 
+// COMBO-BLAST: the player whose client already showed this blast itself (set by the server
+// in UTComp_ShockProjectile.SuperExplosion; None, and so not sent, for other combos)
+var PlayerReplicationInfo PredictedBy;
+
 replication
 {
     unreliable if(Role == ROLE_Authority)
-        TeamNum;
+        TeamNum, PredictedBy;
 }
 
 simulated event PostBeginPlay()
 {
     super(Actor).PostBeginPlay();
+}
+
+// COMBO-BLAST: on the client that predicted it, the server's copy goes before it spawns
+// any effects (bNetTemporary, so it can go here)
+simulated function PostNetBeginPlay()
+{
+    if(PredictedBy != None && Role < ROLE_Authority
+        && PredictedBy == Level.GetLocalPlayerController().PlayerReplicationInfo)
+        Destroy();
 }
 
 simulated function SpawnEffects()

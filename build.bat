@@ -19,7 +19,7 @@ pushd ..\System
 del %PACKAGE_NAME%.u
 del %PACKAGE_NAME%.ucl
 
-ucc make -ini="%BUILD_DIR%make.ini"
+.\ucc make -ini="%BUILD_DIR%make.ini"
 
 popd
 :: dont do the post-process steps if compilation failed
@@ -27,17 +27,20 @@ if ERRORLEVEL 1 goto cleanup
 pushd ..\System
 
 :: Generate compressed file for redirects
-ucc compress %PACKAGE_NAME%.u
+.\ucc compress %PACKAGE_NAME%.u
 
 :: Dump i18n strings
 del %PACKAGE_NAME%.int
-ucc dumpint %PACKAGE_NAME%.u
+.\ucc dumpint %PACKAGE_NAME%.u
 
 :: copy to release location
-copy %PACKAGE_NAME%.u     "%BUILD_DIR%System" >NUL
-copy %PACKAGE_NAME%.ucl   "%BUILD_DIR%System" >NUL
-copy %PACKAGE_NAME%.int   "%BUILD_DIR%System" >NUL
-copy %PACKAGE_NAME%.u.uz2 "%BUILD_DIR%System" >NUL
+:: older builds left a file named System here instead of a folder
+if exist "%BUILD_DIR%System" if not exist "%BUILD_DIR%System\" del "%BUILD_DIR%System"
+if not exist "%BUILD_DIR%System\" mkdir "%BUILD_DIR%System"
+copy %PACKAGE_NAME%.u     "%BUILD_DIR%System\" >NUL
+copy %PACKAGE_NAME%.ucl   "%BUILD_DIR%System\" >NUL
+copy %PACKAGE_NAME%.int   "%BUILD_DIR%System\" >NUL
+copy %PACKAGE_NAME%.u.uz2 "%BUILD_DIR%System\" >NUL
 
 popd
 

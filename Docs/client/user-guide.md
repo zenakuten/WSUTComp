@@ -227,6 +227,13 @@ Plays a sound when your shots land, giving you audio feedback on hits.
 - **Team Sound** - the sound played when you hit a teammate.
 - **Play sound when you are headshotted** - plays a distinct sound when *you* take a
   headshot.
+- **Hit Mismatch Sound** (on by default, needs hitsounds on) - plays a short sound when
+  the server and your client disagree on a hit: a "denied" sound when your screen showed a
+  hit on an enemy that didn't count, and a click when your screen showed a miss that
+  damaged one. Covers the shock beam, super shock, lightning gun, classic sniper and link
+  beam, with enhanced netcode on. Hitting a different enemy than your screen showed, or an
+  enemy already dead on the server, doesn't count as a disagreement. Uses the hitsound
+  volume.
 
 ---
 
@@ -352,6 +359,26 @@ A grab bag of scoreboard, gameplay, and netcode options.
 - **Enable Enhanced Netcode** - turns on UTComp's improved hit-detection netcode. If
   the server has it disabled, the heading notes this and the check box is hidden.
   See `ping-compensation.md` for the technical details.
+
+- **Vehicle snapping** - by default your game smooths each vehicle update from the
+  server in, which lets a vehicle drift up to about 224 units from where the server has
+  it before it snaps back. This applies each update as-is instead, so vehicle positions
+  will be less desynced, but vehicle motion will look choppy. Choose **Your vehicle** (the one you drive), **Other vehicles** (everyone
+  else's, including one you are a gunner in), or **All vehicles**. On your own vehicle
+  at high ping the choppiness can be more noticeable. This is client-side only and changes nothing
+  for other players. Default **Off**.
+
+<!-- COMBO-BLAST -->
+- **Instant shock combo blast** - with Enhanced Netcode, when your beam hits your own
+  shock ball you see the combo blast and hear it right away. Without it they come one
+  round trip later, when the server's combo arrives. Either way, your ball disappears
+  the moment your beam hits it.
+  - If the server misses the combo (rare), you will have seen a blast that didn't
+    happen, and the ball reappears.
+  - Other players see and hear the combo exactly as before.
+  - It only covers your own balls: combos on a teammate's ball still come from the
+    server.
+  - It is hidden when the server has Enhanced Netcode disabled. Default **On**.
 
 - **DPI for cm/360** - enter your mouse DPI here (this is the one value the game does not
   already know). The **cm/360** line below shows how far you have to physically move
