@@ -31,14 +31,16 @@ V35
   - Lag-compensated shots only move a rewound player's or vehicle's collision copy into place when the shot passes near it, instead of moving every copy for every shot (most of a shot's server cost on busy Onslaught servers). This replaces the "Only Place Lag-Comp Copies Near Traces" server setting, which was off by default
   - The Link beam skips the server's per-tick aim-assist trace when there are no bots in the game, since it only exists to warn bots
   - Trim script calls in the server's per-tick camera calculation for players in vehicles, vehicle turrets, and on foot in first person
-  - Add "Spectator Camera Rate" server setting (default off) which works out the server-side camera of spectators and dead players watching someone 20 or 10 times a second instead of every tick (two collision traces per tick for each spectator watching a vehicle). The server only uses it to decide what to send them, so at worst something new can appear up to 1/20 or 1/10s late for spectators
+  - Add "Spectator Camera Rate" server setting (default off) which works out the server-side camera of spectators and dead players watching someone 20 or 10 times a second instead of every tick
+  - Numerous optimizations for Onslaught, including for ONSPlus-derived code
 - General
   - Remove shield overlay color on a spawned player once they fire in brightskin mode 3
   - Fixed self-knockback failing to work after a teammate did splash damage next to your vehicle with teammate boosting disabled
   - Fix brightskin appearance for spectators
   - Fix Shock, Flak, and SSR aiming from the server instead of your client when holding fire after using the other fire mode before the refire interval (e.g. when clicking Shock alt, then holding primary before the refire time)
   - Spectator voice chat: make spectators default to the Team channel instead of staying on Public when they become active players
-  - Hitsounds: add "Hit Mismatch Sound" checkbox (default off) that plays a sound if the client and server disagree on a shot (fully-compensated weapons only)
+  - Hitsounds: add "Hit Mismatch Sound" checkbox (default on) that plays a sound if the client and server disagree on a shot (fully-compensated weapons only)
+  - Rework Onslaught spawning to work better when something is blocking a spawn
 
 V34
 - fix missing team-color material initialization for shock beams, combos, bio and flak
