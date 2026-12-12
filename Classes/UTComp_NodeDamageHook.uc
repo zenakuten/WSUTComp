@@ -47,5 +47,6 @@ defaultproperties
 {
     bHidden=true;
     RemoteRole=ROLE_None
-    Tag='UTComp_ONSNodeDamaged';
+    // Tag ('UTComp_ONSNodeDamaged') is set after Spawn in UTComp_ONSGameRules.OPInitialise:
+    // Spawn() replaces any default Tag with the class name
 }

@@ -51,8 +51,12 @@ function OPInitialise()
 
     IsolateBonusPctPerNode=MutatorOwner.RepInfo.NodeIsolateBonusPct;
 
+	// Spawn() sets Tag to the class name (ULevel::SpawnActor), so the event name is set after it
 	if (NodeDamageHook == none)
+	{
 		NodeDamageHook = Spawn(Class'UTComp_NodeDamageHook');
+		NodeDamageHook.Tag = 'UTComp_ONSNodeDamaged';
+	}
 
 	// Setup the node monitors
 	if (true)
