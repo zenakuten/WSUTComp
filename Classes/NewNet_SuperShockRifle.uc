@@ -124,11 +124,12 @@ simulated function NewNet_SendStartFire(int Mode)
     // In 3p the shot follows the crosshair aim (Adjust3pAim), not the raw view
     // rotation; tracing the latter misses the enemy the beam hit (offset by cam-Y), so
     // b stays false and the server reverse-fixes a legitimate hit online.
+    // Only as far as the shot reaches (TraceRange), so an enemy past it isn't a believed hit
     bsp = BS_xPlayer(Pawn(Owner).Controller);
     if(bsp != None && bsp.bBehindView)
-        A = Trace(HN,HL,Start+Vector(bsp.Adjust3pAim(Start))*40000.0,Start,true);
+        A = Trace(HN,HL,Start+Vector(bsp.Adjust3pAim(Start))*NewNet_SuperShockBeamFire(FireMode[Mode]).TraceRange,Start,true);
     else
-        A = Trace(HN,HL,Start+Vector(class'BS_xPlayer'.static.AlignToView(Pawn(Owner).Controller.Rotation))*40000.0,Start,true);
+        A = Trace(HN,HL,Start+Vector(class'BS_xPlayer'.static.AlignToView(Pawn(Owner).Controller.Rotation))*NewNet_SuperShockBeamFire(FireMode[Mode]).TraceRange,Start,true);
     if(A!=None && (A.IsA('xPawn') || A.IsA('Vehicle')))
     {
             b=true;
