@@ -74,6 +74,14 @@ function int NetDamage( int OriginalDamage, int Damage, pawn injured, pawn insti
             BP.bHitCounted = true; // see BS_xPlayer.CheckHitMismatch
         }
     }
+    // Hit Mismatch Sound: the hit reached the damage rules, so it landed on the server
+    // even when nothing got through (a shield gun's shield took it all, Damage 0)
+    else if(InstigatedBy != None && Injured != None)
+    {
+        BP = BS_xPlayer(InstigatedBy.Controller);
+        if(BP != None)
+            BP.bHitCounted = true;
+    }
     if(Injured!=None && Injured.Controller!=None && BS_xPlayer(Injured.Controller)!=None)
     {
             uPRI=Class'UTComp_Util'.Static.GetUTCompPRIForPawn(Injured);

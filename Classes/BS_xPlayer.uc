@@ -1597,11 +1597,13 @@ simulated function ReceiveHitSound(int Damage, byte iTeam)
 
 // Server, after the first hit of a shot whose client sent what its own trace hit (shock
 // beam, super shock, lightning gun, classic sniper, and link beam hits from a client with
-// Hit Mismatch Sound on). bHitCounted was cleared before that hit. Tells the client when it
-// saw an enemy hit that didn't count, or a miss that damaged an enemy. Hitting a different
-// enemy than the client saw is not a mismatch: a hit sound still plays. Neither is a hit on
-// an enemy already dead on the server (Pawn.Died sets Health <= 0), e.g. killed by someone
-// else just before: the client couldn't know yet.
+// Hit Mismatch Sound on). bHitCounted was cleared before that hit and is set when the hit
+// reaches the server's damage rules (UTComp_GameRules.NetDamage), also with no damage left,
+// e.g. a shield gun's shield took it all. Tells the client when it saw an enemy hit that
+// didn't get there (a miss on the server, spawn protection), or a miss that hit an enemy.
+// Hitting a different enemy than the client saw is not a mismatch: a hit sound still plays.
+// Neither is a hit on an enemy already dead on the server (Pawn.Died sets Health <= 0), e.g.
+// killed by someone else just before: the client couldn't know yet.
 function CheckHitMismatch(bool bBelievesHit, Actor BelievedHitActor, Actor Other)
 {
     local Pawn P;
