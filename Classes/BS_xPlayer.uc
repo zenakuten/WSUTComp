@@ -1429,14 +1429,18 @@ simulated function bool IsGroupedDamageType(class<DamageType> DamageType)
 }
 
 // both stat/hitsound
-simulated function ReceiveHit(class<DamageType> DamageType, int Damage, pawn Injured, pawn instigatedBy)
+// HitKind (from UTComp_GameRules.NetDamage): 0 = self, 1 = enemy, 2 = teammate. The server
+// classifies the hit because Injured arrives here as None whenever that pawn isn't relevant
+// to this client (no actor channel), e.g. a far-off pawn on a big ONS map. Injured is only
+// used for the damage indicator and the hit-sound LOS test, both of which accept None.
+simulated function ReceiveHit(class<DamageType> DamageType, int Damage, pawn Injured, pawn instigatedBy, byte HitKind)
 {
     if(Level.NetMode==NM_DedicatedServer)
         return;
 
-    if(Injured!=None && Injured.Controller!=None && Injured.Controller==Self)
+    if(HitKind == 0)
         RegisterSelfHit(DamageType, Damage);
-    else if(Injured.GetTeamNum()==255 || (Injured.GetTeamNum() != GetTeamNum()))
+    else if(HitKind == 1)
     {
         RegisterEnemyHit(DamageType, Damage);
         DamageIndicatorHit(Damage, injured, instigatedBy);
@@ -1492,11 +1496,12 @@ simulated function PlayHitSoundFor(class<DamageType> DamageType, int Damage, Paw
     }
 }
 
-simulated function ServerReceiveHit(class<DamageType> DamageType, int Damage, pawn Injured, pawn instigatedBy)
+// HitKind as in ReceiveHit
+simulated function ServerReceiveHit(class<DamageType> DamageType, int Damage, byte HitKind)
 {
-    if(Injured!=None && Injured.Controller!=None && Injured.Controller==Self)
+    if(HitKind == 0)
         ServerRegisterSelfHit(DamageType, Damage);
-    else if(Injured.GetTeamNum()==255 || (Injured.GetTeamNum() != GetTeamNum()))
+    else if(HitKind == 1)
         ServerRegisterEnemyHit(DamageType, Damage);
     else
         ServerRegisterTeammateHit(DamageType, Damage);
@@ -1542,22 +1547,17 @@ simulated function bool IsIgnoredDamageSound(class<DamageType> DamageType)
     return false;
 }
 
-// only stats
-simulated function ReceiveStats(class<DamageType> DamageType, int Damage, pawn Injured)
+// only stats; HitKind as in ReceiveHit
+simulated function ReceiveStats(class<DamageType> DamageType, int Damage, byte HitKind)
 {
     if(Level.NetMode==NM_DedicatedServer)
         return;
-    if(Injured.Controller!=None && Injured.Controller==Self)
+    if(HitKind == 0)
         RegisterSelfHit(DamageType, Damage);
-
-    else if(Injured.GetTeamNum()==255 || (Injured.GetTeamNum() != GetTeamNum()))
-    {
+    else if(HitKind == 1)
         RegisterEnemyHit(DamageType, Damage);
-    }
     else
-    {
         RegisterTeammateHit(DamageType, Damage);
-    }
 }
 
 simulated function ClientGroupDamageSound(int Damage, bool bEnemy)
