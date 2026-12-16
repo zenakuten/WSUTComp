@@ -15,13 +15,32 @@ function int NetDamage( int OriginalDamage, int Damage, pawn injured, pawn insti
     local controller C;
     local bool IsGroupedDamageType;
     local Controller InstigatorController;
+    local BS_xPlayer BP;
+    local byte HitKind, T;
 
     if(Damage>0 && InstigatedBy!=None && Injured!=None)
     {
+        // Classify the hit here, where both pawns are valid (see BS_xPlayer.ReceiveHit):
+        // 0 = self, 1 = enemy, 2 = teammate.
+        BP = BS_xPlayer(instigatedBy.Controller);
+        if(BP != None)
+        {
+            if(Injured.Controller == BP)
+                HitKind = 0;
+            else
+            {
+                T = Injured.GetTeamNum();
+                if(T == 255 || T != BP.GetTeamNum())
+                    HitKind = 1;
+                else
+                    HitKind = 2;
+            }
+        }
+
         if(UTCompMutator.EnableHitSoundsMode>0)
         {
-            if(BS_xPlayer(instigatedBy.Controller) != None)
-                BS_xPlayer(InstigatedBy.Controller).ReceiveHit(DamageType, Damage, Injured, instigatedBy);
+            if(BP != None)
+                BP.ReceiveHit(DamageType, Damage, Injured, instigatedBy, HitKind);
 
 
             if(InstigatedBy==Injured)
@@ -44,16 +63,24 @@ function int NetDamage( int OriginalDamage, int Damage, pawn injured, pawn insti
                 }
             }
         }
-        else if(BS_xPlayer(instigatedBy.Controller) != None && BS_xPlayer(InstigatedBy.Controller).bWantsStats && UTCompMutator.bEnableWeaponStats)
+        else if(BP != None && BP.bWantsStats && UTCompMutator.bEnableWeaponStats)
         {
-            BS_xPlayer(InstigatedBy.Controller).ReceiveStats(DamageType, Damage, Injured);
+            BP.ReceiveStats(DamageType, Damage, HitKind);
         }
 
-        if(BS_xPlayer(instigatedBy.Controller) != None)
+        if(BP != None)
         {
-            BS_xPlayer(InstigatedBy.Controller).ServerReceiveHit(DamageType, Damage, Injured, instigatedBy);
-            BS_xPlayer(InstigatedBy.Controller).bHitCounted = true; // see BS_xPlayer.CheckHitMismatch
+            BP.ServerReceiveHit(DamageType, Damage, HitKind);
+            BP.bHitCounted = true; // see BS_xPlayer.CheckHitMismatch
         }
+    }
+    // Hit Mismatch Sound: the hit reached the damage rules, so it landed on the server
+    // even when nothing got through (a shield gun's shield took it all, Damage 0)
+    else if(InstigatedBy != None && Injured != None)
+    {
+        BP = BS_xPlayer(InstigatedBy.Controller);
+        if(BP != None)
+            BP.bHitCounted = true;
     }
     if(Injured!=None && Injured.Controller!=None && BS_xPlayer(Injured.Controller)!=None)
     {

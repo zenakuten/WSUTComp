@@ -1429,14 +1429,18 @@ simulated function bool IsGroupedDamageType(class<DamageType> DamageType)
 }
 
 // both stat/hitsound
-simulated function ReceiveHit(class<DamageType> DamageType, int Damage, pawn Injured, pawn instigatedBy)
+// HitKind (from UTComp_GameRules.NetDamage): 0 = self, 1 = enemy, 2 = teammate. The server
+// classifies the hit because Injured arrives here as None whenever that pawn isn't relevant
+// to this client (no actor channel), e.g. a far-off pawn on a big ONS map. Injured is only
+// used for the damage indicator and the hit-sound LOS test, both of which accept None.
+simulated function ReceiveHit(class<DamageType> DamageType, int Damage, pawn Injured, pawn instigatedBy, byte HitKind)
 {
     if(Level.NetMode==NM_DedicatedServer)
         return;
 
-    if(Injured!=None && Injured.Controller!=None && Injured.Controller==Self)
+    if(HitKind == 0)
         RegisterSelfHit(DamageType, Damage);
-    else if(Injured.GetTeamNum()==255 || (Injured.GetTeamNum() != GetTeamNum()))
+    else if(HitKind == 1)
     {
         RegisterEnemyHit(DamageType, Damage);
         DamageIndicatorHit(Damage, injured, instigatedBy);
@@ -1492,11 +1496,12 @@ simulated function PlayHitSoundFor(class<DamageType> DamageType, int Damage, Paw
     }
 }
 
-simulated function ServerReceiveHit(class<DamageType> DamageType, int Damage, pawn Injured, pawn instigatedBy)
+// HitKind as in ReceiveHit
+simulated function ServerReceiveHit(class<DamageType> DamageType, int Damage, byte HitKind)
 {
-    if(Injured!=None && Injured.Controller!=None && Injured.Controller==Self)
+    if(HitKind == 0)
         ServerRegisterSelfHit(DamageType, Damage);
-    else if(Injured.GetTeamNum()==255 || (Injured.GetTeamNum() != GetTeamNum()))
+    else if(HitKind == 1)
         ServerRegisterEnemyHit(DamageType, Damage);
     else
         ServerRegisterTeammateHit(DamageType, Damage);
@@ -1542,22 +1547,17 @@ simulated function bool IsIgnoredDamageSound(class<DamageType> DamageType)
     return false;
 }
 
-// only stats
-simulated function ReceiveStats(class<DamageType> DamageType, int Damage, pawn Injured)
+// only stats; HitKind as in ReceiveHit
+simulated function ReceiveStats(class<DamageType> DamageType, int Damage, byte HitKind)
 {
     if(Level.NetMode==NM_DedicatedServer)
         return;
-    if(Injured.Controller!=None && Injured.Controller==Self)
+    if(HitKind == 0)
         RegisterSelfHit(DamageType, Damage);
-
-    else if(Injured.GetTeamNum()==255 || (Injured.GetTeamNum() != GetTeamNum()))
-    {
+    else if(HitKind == 1)
         RegisterEnemyHit(DamageType, Damage);
-    }
     else
-    {
         RegisterTeammateHit(DamageType, Damage);
-    }
 }
 
 simulated function ClientGroupDamageSound(int Damage, bool bEnemy)
@@ -1597,11 +1597,13 @@ simulated function ReceiveHitSound(int Damage, byte iTeam)
 
 // Server, after the first hit of a shot whose client sent what its own trace hit (shock
 // beam, super shock, lightning gun, classic sniper, and link beam hits from a client with
-// Hit Mismatch Sound on). bHitCounted was cleared before that hit. Tells the client when it
-// saw an enemy hit that didn't count, or a miss that damaged an enemy. Hitting a different
-// enemy than the client saw is not a mismatch: a hit sound still plays. Neither is a hit on
-// an enemy already dead on the server (Pawn.Died sets Health <= 0), e.g. killed by someone
-// else just before: the client couldn't know yet.
+// Hit Mismatch Sound on). bHitCounted was cleared before that hit and is set when the hit
+// reaches the server's damage rules (UTComp_GameRules.NetDamage), also with no damage left,
+// e.g. a shield gun's shield took it all. Tells the client when it saw an enemy hit that
+// didn't get there (a miss on the server, spawn protection), or a miss that hit an enemy.
+// Hitting a different enemy than the client saw is not a mismatch: a hit sound still plays.
+// Neither is a hit on an enemy already dead on the server (Pawn.Died sets Health <= 0), e.g.
+// killed by someone else just before: the client couldn't know yet.
 function CheckHitMismatch(bool bBelievesHit, Actor BelievedHitActor, Actor Other)
 {
     local Pawn P;

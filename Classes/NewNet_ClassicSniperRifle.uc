@@ -101,11 +101,12 @@ simulated event NewNet_ClientStartFire(int Mode)
 
             // What this client's own shot hits, so the server can check its answer. In
             // 3p the shot follows the crosshair aim (Adjust3pAim), not the view rotation.
+            // Only as far as the shot reaches (TraceRange), so an enemy past it isn't a believed hit
             bsp = BS_xPlayer(Pawn(Owner).Controller);
             if(bsp != None && bsp.bBehindView)
-                A = Trace(HL,HN,Start+Vector(bsp.Adjust3pAim(Start))*40000.0,Start,true);
+                A = Trace(HL,HN,Start+Vector(bsp.Adjust3pAim(Start))*NewNet_ClassicSniperFire(FireMode[Mode]).TraceRange,Start,true);
             else
-                A = Trace(HL,HN,Start+Vector(class'BS_xPlayer'.static.AlignToView(Pawn(Owner).Controller.Rotation))*40000.0,Start,true);
+                A = Trace(HL,HN,Start+Vector(class'BS_xPlayer'.static.AlignToView(Pawn(Owner).Controller.Rotation))*NewNet_ClassicSniperFire(FireMode[Mode]).TraceRange,Start,true);
             b = A != None && (A.IsA('xPawn') || A.IsA('Vehicle'));
 
             NewNet_ServerStartFire(Mode, T.TimeStamp, T.dt, R, V, b, A);

@@ -329,13 +329,15 @@ simulated function DrawMutantStyleTeamRadar(Canvas C)
 simulated function UTComp_DrawRadarMapPawns(Canvas C, float CenterPosX, float CenterPosY, float RWidth, float RRange, float RTrans, float HScale, float IScale)
 {
 	local float PlayerIconSize, MapScale, MapRadarWidth;
-	local vector HUDLocation, MCenter;
 	local plane SavedModulation;
     local Pawn P;
     local ONSVehicle V;
     local int TeamNum;
-    local color TeamColor;
+    local color TeamColor, Black;
     local bool bRenderTeamRadarMap;
+    local float PosX, PosY;
+    local float VehOutlineOffset, VehOutlineSize, VehDotOffset, VehDotSize;
+    local float ManOutlineOffset, ManOutlineSize, ManDotOffset, ManDotSize;
 
 
     // check client and server setting
@@ -369,61 +371,59 @@ simulated function UTComp_DrawRadarMapPawns(Canvas C, float CenterPosX, float Ce
         // Make sure that the canvas style is alpha
         C.Style = ERenderStyle.STY_Alpha;
 
-        MapRadarWidth = RWidth;
+        // Runs every frame over every pawn (turrets, empty vehicles and drivers too), so the
+        // type tests come before the GetTeamNum script call. Nothing is drawn without a
+        // PawnOwner. MCenter is zero, so a pawn's map position is its Location.
         if (PawnOwner != None)
         {
-            MCenter.X = 0.0;
-            MCenter.Y = 0.0;
-        }
-        else
-            MCenter = vect(0,0,0);
+            Black = C.MakeColor(0,0,0);
+            VehOutlineOffset = PlayerIconSize * (0.5 * 0.5 + 0.05);
+            VehOutlineSize = PlayerIconSize * (0.5 + 0.1);
+            VehDotOffset = PlayerIconSize * 0.5 * 0.5;
+            VehDotSize = PlayerIconSize * 0.5;
+            ManOutlineOffset = PlayerIconSize * 0.5 * 0.25 + 1.0;
+            ManOutlineSize = PlayerIconSize * (0.25 + 0.1);
+            ManDotOffset = PlayerIconSize * 0.5 * 0.25;
+            ManDotSize = PlayerIconSize * 0.25;
 
-        HUDLocation.X = RWidth;
-        HUDLocation.Y = RRange;
-        HUDLocation.Z = RTrans;
-
-        foreach DynamicActors(class'Pawn', P)
-        {
-            if(PawnOwner != None && TeamNum == P.GetTeamNum())
+            foreach DynamicActors(class'Pawn', P)
             {
-                HUDLocation = P.Location - MCenter;
-                HUDLocation.Z = 0;
-
                 V = ONSVehicle(P);
                 if (V != None)
                 {
-                    if(!IsVehicleEmpty(V))
+                    // manned vehicles only (IsVehicleEmpty is !bDriving)
+                    if (V.bDriving && V.GetTeamNum() == TeamNum)
                     {
+                        PosX = CenterPosX + P.Location.X * MapScale;
+                        PosY = CenterPosY + P.Location.Y * MapScale;
+
                         // draw larger black dot (as outline)
-                        C.DrawColor = C.MakeColor(0,0,0);
-                        C.SetPos(CenterPosX + HUDLocation.X * MapScale - PlayerIconSize * (0.5 * 0.5 + 0.05), CenterPosY + HUDLocation.Y * MapScale - PlayerIconSize * (0.5 * 0.5 + 0.05));
-                        C.DrawTile(Material'NewHUDIcons', PlayerIconSize * (0.5 + 0.1), PlayerIconSize * (0.5 + 0.1), 0, 0, 32, 32);
+                        C.DrawColor = Black;
+                        C.SetPos(PosX - VehOutlineOffset, PosY - VehOutlineOffset);
+                        C.DrawTile(Material'NewHUDIcons', VehOutlineSize, VehOutlineSize, 0, 0, 32, 32);
 
                         // draw dot on top of black dot
                         SetRadarVehicleData(V.Class, C.DrawColor);
-                        C.SetPos(CenterPosX + HUDLocation.X * MapScale - PlayerIconSize * 0.5 * 0.5, CenterPosY + HUDLocation.Y * MapScale - PlayerIconSize * 0.5 * 0.5);
-                        C.DrawTile(Material'NewHUDIcons', PlayerIconSize * 0.5, PlayerIconSize * 0.5, 0, 0, 32, 32);
+                        C.SetPos(PosX - VehDotOffset, PosY - VehDotOffset);
+                        C.DrawTile(Material'NewHUDIcons', VehDotSize, VehDotSize, 0, 0, 32, 32);
                     }
                 }
-                else
+                // pawn is a lot of things, we only want to draw xpawns, and only when they
+                // aren't driving (we draw the vehicle dot instead)
+                else if (xPawn(P) != None && P.DrivenVehicle == None && P.GetTeamNum() == TeamNum)
                 {
-                    // pawn is a lot of things, we only want to draw xpawns
-                    if(xPawn(P) != None)
-                    {
-                        // Only draw player dot if they aren't driving (we draw the vehicle dot instead)
-                        if(P.DrivenVehicle == None)
-                        {
-                            // draw larger black dot (as outline)
-                            C.DrawColor = C.MakeColor(0,0,0);
-                            C.SetPos(CenterPosX + HUDLocation.X * MapScale - (PlayerIconSize * 0.5 * 0.25 + 1.0), CenterPosY + HUDLocation.Y * MapScale - (PlayerIconSize * 0.5 * 0.25 + 1.0));
-                            C.DrawTile(Material'NewHUDIcons', PlayerIconSize * (0.25 + 0.1), PlayerIconSize * (0.25 + 0.1), 0, 0, 32, 32);
+                    PosX = CenterPosX + P.Location.X * MapScale;
+                    PosY = CenterPosY + P.Location.Y * MapScale;
 
-                            // draw dot on top of black dot
-                            C.DrawColor = TeamColor;
-                            C.SetPos(CenterPosX + HUDLocation.X * MapScale - PlayerIconSize * 0.5 * 0.25, CenterPosY + HUDLocation.Y * MapScale - PlayerIconSize * 0.5 * 0.25);
-                            C.DrawTile(Material'NewHUDIcons', PlayerIconSize * 0.25, PlayerIconSize * 0.25, 0, 0, 32, 32);
-                        }
-                    }
+                    // draw larger black dot (as outline)
+                    C.DrawColor = Black;
+                    C.SetPos(PosX - ManOutlineOffset, PosY - ManOutlineOffset);
+                    C.DrawTile(Material'NewHUDIcons', ManOutlineSize, ManOutlineSize, 0, 0, 32, 32);
+
+                    // draw dot on top of black dot
+                    C.DrawColor = TeamColor;
+                    C.SetPos(PosX - ManDotOffset, PosY - ManDotOffset);
+                    C.DrawTile(Material'NewHUDIcons', ManDotSize, ManDotSize, 0, 0, 32, 32);
                 }
             }
         }
@@ -435,15 +435,17 @@ simulated function UTComp_DrawRadarMapPawns(Canvas C, float CenterPosX, float Ce
 function SetRadarVehicleData(class<Vehicle> VehicleClass, out color RadarColour)
 {
     local int i;
+    local string ClassName;
 
     RadarColour.R=0;
     RadarColour.G=0;
     RadarColour.B=0;
     RadarColour.A=255;
 
+    ClassName = string(VehicleClass.Name); // once, not per table entry
     for(i=0;i<RadarVehicleData.Length;i++)
     {
-        if(string(VehicleClass.Name) == RadarVehicleData[i].Name)
+        if(ClassName == RadarVehicleData[i].Name)
         {
             RadarColour=RadarVehicleData[i].RadarColor;
             RadarColour.A=255;
